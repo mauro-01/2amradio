@@ -4,3 +4,7 @@
 # locally built binaries
 /indexer
 /preview
+
+# local assistant notes, not part of the published project
+/.clinerules
+/.nextsteps
