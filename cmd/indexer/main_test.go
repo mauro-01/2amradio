@@ -3,6 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -256,6 +260,70 @@ func TestFormatCountsSortsByCountThenName(t *testing.T) {
 	}
 	if got := formatCounts(nil); got != "none" {
 		t.Errorf("formatCounts(nil) = %q, want none", got)
+	}
+}
+
+// writeCatalog stores a catalog whose only interesting field is its count.
+func writeCatalog(t *testing.T, path string, count int) {
+	t.Helper()
+	body := `{"schema_version":1,"count":` + strconv.Itoa(count) + `,"stations":[]}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// A partial API fetch returns fewer stations without an error, so the guard has
+// to stop it before it overwrites the good catalog.
+func TestCheckShrinkRefusesASuddenDrop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.json")
+	writeCatalog(t, path, 1732)
+
+	err := checkShrink(path, 450, 0.8)
+	if err == nil {
+		t.Fatal("checkShrink allowed a catalog with 26% of the previous stations")
+	}
+	for _, want := range []string{"450", "1732"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %s", err, want)
+		}
+	}
+}
+
+func TestCheckShrinkAllowsARefreshWithinTheRatio(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.json")
+	writeCatalog(t, path, 1732)
+
+	for _, count := range []int{1732, 1700, 1400, 2000} {
+		if err := checkShrink(path, count, 0.8); err != nil {
+			t.Errorf("checkShrink(%d) = %v, want nil", count, err)
+		}
+	}
+}
+
+func TestCheckShrinkAllowsAnEmptyCatalogToBeFilled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.json")
+	writeCatalog(t, path, 0)
+
+	if err := checkShrink(path, 10, 0.8); err != nil {
+		t.Errorf("checkShrink = %v, want nil when there is nothing to shrink from", err)
+	}
+}
+
+// No usable baseline (first run, unreadable file): there is nothing to compare
+// against, so the write is allowed.
+func TestCheckShrinkWithoutABaseline(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.json")
+	if err := checkShrink(missing, 5, 0.8); err != nil {
+		t.Errorf("checkShrink(missing) = %v, want nil", err)
+	}
+
+	broken := filepath.Join(dir, "broken.json")
+	if err := os.WriteFile(broken, []byte("{not json"), 0o644); err != nil {
+		t.Fatalf("write %s: %v", broken, err)
+	}
+	if err := checkShrink(broken, 5, 0.8); err != nil {
+		t.Errorf("checkShrink(broken) = %v, want nil", err)
 	}
 }
 

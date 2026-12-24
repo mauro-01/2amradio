@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -45,6 +46,7 @@ func run(args []string, stderr io.Writer) error {
 	api := fs.String("api", "", "comma-separated Radio Browser mirrors (skips discovery)")
 	discover := fs.Bool("discover", true, "ask the API for the current mirror list")
 	enrichMax := fs.Int("enrich", 0, "geocoder lookup budget per run for unresolved stations (0 disables)")
+	minRatio := fs.Float64("min-ratio", 0, "refuse to write a catalog smaller than this fraction of the existing one (0 disables)")
 	verbose := fs.Bool("v", false, "log progress to stderr")
 
 	if err := fs.Parse(args); err != nil {
@@ -107,6 +109,11 @@ func run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("marshal catalog: %w", err)
 	}
+	if *minRatio > 0 {
+		if err := checkShrink(*out, cat.Count, *minRatio); err != nil {
+			return err
+		}
+	}
 	if err := catalog.WriteFileAtomic(*out, data); err != nil {
 		return fmt.Errorf("write catalog: %w", err)
 	}
@@ -116,6 +123,40 @@ func run(args []string, stderr io.Writer) error {
 		printUnresolved(stderr, cat, 25)
 	}
 	return nil
+}
+
+// checkShrink refuses to overwrite a catalog with one that is much smaller.
+// FetchStations returns the pages fetched so far when a later page fails, so a
+// partial fetch is a smaller catalog with no error attached; publishing that
+// would shrink the live site until the next run and leave a misleading commit
+// behind. minRatio is the smallest acceptable fraction of the previous count
+// (0.8 = a drop of more than 20% is refused). A missing or unreadable catalog
+// has no baseline to compare against and is always allowed.
+func checkShrink(path string, count int, minRatio float64) error {
+	prev, ok := previousCount(path)
+	if !ok || prev == 0 {
+		return nil
+	}
+	if float64(count) >= float64(prev)*minRatio {
+		return nil
+	}
+	return fmt.Errorf("%s has %d stations, below %.0f%% of the previous %d: refusing to write it (the fetch was probably partial; re-run, or lower -min-ratio if the drop is real)", path, count, minRatio*100, prev)
+}
+
+// previousCount reads the station count of the catalog already at path. It
+// reports false when there is no readable catalog to compare against.
+func previousCount(path string) (int, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	var doc struct {
+		Count int `json:"count"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return 0, false
+	}
+	return doc.Count, true
 }
 
 // mirrorList returns the mirrors to try: explicit -api values, otherwise the

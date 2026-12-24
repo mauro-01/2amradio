@@ -16,19 +16,53 @@ on:
       - "go.mod"
       - "index.html"
       - "internal/**"
+  # Pull requests only run the checks: they never commit and never deploy, so a
+  # dependabot bump or a contributor change is validated before it is merged.
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/catalog.yml"
+      - "assets/**"
+      - "cmd/**"
+      - "data/location_overrides.json"
+      - "go.mod"
+      - "index.html"
+      - "internal/**"
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
-  group: catalog
+  group: catalog-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  index:
+  test:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./...
+
+  index:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # Only this job may push the catalog and publish Pages.
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -47,8 +81,11 @@ jobs:
           go vet ./...
           go test ./...
 
+      # -min-ratio refuses to overwrite the committed catalog when a partial
+      # fetch (a page that failed mid-pagination) would drop more than 20% of
+      # the stations: the run goes red and the last good catalog stays live.
       - name: Build catalog
-        run: go run ./cmd/indexer -limit 2000 -v
+        run: go run ./cmd/indexer -limit 2000 -min-ratio 0.8 -v
 
       # Commit only when the stations themselves changed: generated_at,
       # expires_at and the mirror name always move, so they are excluded from
@@ -70,9 +107,9 @@ jobs:
           echo "catalog content changed: $changed"
 
       # Only scheduled and manual runs may push, so a push-triggered run cannot
-      # loop on its own commit.
+      # loop on its own commit (pull requests never reach this job at all).
       - name: Commit refreshed catalog
-        if: steps.changes.outputs.changed == 'true' && github.event_name != 'push'
+        if: steps.changes.outputs.changed == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

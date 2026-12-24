@@ -1,0 +1,11 @@
+# Weekly bumps for the actions pinned in .github/workflows/catalog.yml. The
+# pull_request job there vets and tests each PR; nothing is deployed until it is
+# merged.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"

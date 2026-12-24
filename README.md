@@ -46,13 +46,45 @@ go vet ./...
 
 ## Deploying
 
+The site is published at <https://mauro-01.github.io/2amradio/> — a plain GitHub
+Pages project page, no custom domain needed.
+
 `.github/workflows/catalog.yml` runs every 6 hours (and on demand, and on pushes
 that touch code or frontend files): it vets and tests, rebuilds the catalog,
 commits it only when the station data actually changed, and deploys the site to
-GitHub Pages.
+GitHub Pages. Pull requests run the checks only; they never commit or deploy.
+
+Two guards keep a bad run away from the live site:
+
+- the indexer runs with `-min-ratio 0.8`, so a partial API fetch (a page that
+  fails mid-pagination) cannot quietly publish a catalog with a fifth fewer
+  stations than the one already committed — the run goes red and the last good
+  catalog stays live;
+- only scheduled and manual runs may push, so a push-triggered run can never
+  loop on its own catalog commit.
 
 One manual step, once per repository: **Settings → Pages → Source → GitHub
 Actions**. Nothing else is needed; the workflow declares the permissions it uses.
+
+### Nothing to do afterwards
+
+The catalog refreshes itself and the 2 AM list is computed in each visitor's
+browser from the catalog's timezones, so the page keeps working even when the
+data is old — the footer's `built …` date is the quickest way to tell.
+
+Two GitHub behaviours are worth knowing, neither of which needs anything from
+you:
+
+- scheduled workflows are disabled automatically after 60 days without
+  repository activity; the catalog commits normally keep that timer fresh, and
+  if the Actions tab shows the workflow disabled, **Enable workflow** is the
+  whole fix;
+- scheduled runs can be delayed or dropped at busy times. A 12 h `expires_at`
+  against a 6 h cron absorbs one missed run.
+
+`.github/dependabot.yml` opens a weekly PR when an action's pinned major version
+moves; the `pull_request` job checks it, and nothing is deployed until it is
+merged.
 
 ## Self-hosting & permanence
 

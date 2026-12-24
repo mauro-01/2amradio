@@ -20,6 +20,7 @@ assets/app.js, styles.css      catalog loading, 2–3 AM selection, local flags,
 data/catalog.json              generated, published artifact (not hand-edited)
 data/location_overrides.json   persisted timezone facts (hand-edited + learned)
 .github/workflows/catalog.yml  test → rebuild → commit when changed → deploy Pages
+.github/dependabot.yml         weekly github-actions version bumps
 ```
 
 Everything uses the Go standard library on the server side and vanilla
@@ -178,6 +179,7 @@ Notes:
 | `-api` | – | explicit mirrors, skips discovery |
 | `-discover` | `true` | ask the API for the current mirror list |
 | `-enrich` | `0` | Nominatim lookups per run (0 = off) |
+| `-min-ratio` | `0` | refuse to overwrite a catalog smaller than this fraction of the existing one (0 = off; CI passes 0.8) |
 | `-v` | `false` | verbose progress on stderr |
 
 ## Tests
@@ -300,26 +302,48 @@ the frontend stays at three files and the whole project needs nothing but Go.
 
 ## CI/CD
 
-`.github/workflows/catalog.yml` (single job, `runs-on: ubuntu-latest`):
+Published at `https://mauro-01.github.io/2amradio/` — a GitHub Pages project
+page, so every asset stays relative and no custom domain is involved.
+
+`.github/workflows/catalog.yml`, `runs-on: ubuntu-latest`:
 
 | Trigger | What happens |
 |---|---|
-| `schedule` — `17 */6 * * *` | tests, rebuild catalog, maybe commit, deploy |
+| `schedule` — `17 */6 * * *` | `index` job: tests, rebuild catalog, maybe commit, deploy |
 | `workflow_dispatch` | same as above |
-| `push` to `main` on code/frontend/override paths | tests, rebuild catalog, deploy (never pushes) |
+| `push` to `main` on code/frontend/override paths | `index` job: tests, rebuild catalog, deploy (never pushes) |
+| `pull_request` to `main` on the same paths | `test` job only: `go vet` + `go test`; never commits, never deploys |
 
-Steps: `actions/setup-go` with `go-version-file: go.mod` → `go vet` /
-`go test` → `go run ./cmd/indexer -limit 2000` → compare with `HEAD` using
-`jq -S 'del(.generated_at, .expires_at, .source)'` and commit
+`index` steps: `actions/setup-go` with `go-version-file: go.mod` → `go vet` /
+`go test` → `go run ./cmd/indexer -limit 2000 -min-ratio 0.8` → compare with
+`HEAD` using `jq -S 'del(.generated_at, .expires_at, .source)'` and commit
 `chore: refresh catalog [skip ci]` only when the station data changed (and only
 from scheduled/manual runs, so a push-triggered run cannot loop) →
 stage `public/` (index.html, assets, `data/catalog.json`, `.nojekyll`) →
 `actions/upload-pages-artifact` + `actions/deploy-pages`.
 
+`-min-ratio 0.8` is the "do not shrink the site" guard. `FetchStations` returns
+the pages fetched so far when a later page fails, so a partial fetch is a smaller
+catalog with no error attached; the indexer then refuses to write a catalog below
+80 % of the one already on disk, the run goes red, and the last good catalog
+stays published. It is off by default so local `-limit 100` experiments still
+work.
+
+`.github/dependabot.yml` opens a weekly PR when an action's major moves; the
+`pull_request` job is what validates those PRs.
+
 Required repository settings: **Settings → Pages → Source: GitHub Actions**. The
 workflow needs the default `GITHUB_TOKEN` with `contents: write` (to commit the
 catalog) and `pages: write` / `id-token: write` (to deploy); all three are
 declared in the workflow file.
+
+Nothing needs doing after that: the catalog refreshes itself, and the browser
+recomputes the 2 AM list from it, so the site keeps working even on a stale
+catalog. Two GitHub behaviours to keep in mind: scheduled workflows are disabled
+after 60 days without repository activity (the catalog commits normally keep that
+timer fresh; re-enabling is one click in the Actions tab), and scheduled runs can
+be delayed or dropped under load — a 12 h `expires_at` against a 6 h cron
+absorbs one missed run.
 
 ## Not done yet
 
