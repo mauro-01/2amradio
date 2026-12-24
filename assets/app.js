@@ -13,8 +13,12 @@ const MAX_LISTED = 40;
 const TICK_MS = 30_000;
 const MIN_REFRESH_MS = 60_000;
 const RETRY_MS = 60_000;
+// Both lists live in this browser only: no account, no request, nothing shared.
 const HIDDEN_KEY = '2amradio.hidden';
-const PROBLEM_LABELS = { no_audio: 'no audio', silent: 'silent', other: 'other' };
+const FAILING_KEY = '2amradio.failing';
+// A station you marked as failing stays red for this long, then turns amber and
+// suggests a retry. It is never forgotten on its own.
+const FAILING_FRESH_MS = 48 * 60 * 60 * 1000;
 
 const el = {
   player: document.getElementById('player'),
@@ -39,6 +43,7 @@ let currentId = null;
 let current = null; // { station, minutes }
 let refreshTimer = null;
 let hidden = loadHidden(); // station ids hidden in this browser only
+let failing = loadFailing(); // station id -> epoch ms of the last failure mark
 let showHidden = false;
 const emptyText = el.empty.textContent;
 
@@ -105,8 +110,9 @@ function stationMeta(station) {
   return bits.join(' — ');
 }
 
-// The stations a listener hid are stored in this browser only: no account, no
-// request, nothing shared. The shared signal is the report link below.
+// The stations a listener hid, and the ones they marked as failing, are stored
+// in this browser only: no account, no request, nothing shared. Clearing the
+// browser data (or opening a different browser, device or origin) starts fresh.
 function loadHidden() {
   try {
     const raw = localStorage.getItem(HIDDEN_KEY);
@@ -132,33 +138,75 @@ function toggleHidden(id) {
   tick();
 }
 
-// reportSummary renders the catalog's "report" block as the warning shown on
-// the row and in the player. Stations are never hidden because of a report.
-function reportSummary(report) {
-  if (!report) return '';
-  if (report.confirmed) {
-    const probe = report.probe ? ` (${report.probe})` : '';
-    return `Streaming problems — the stream check failed${probe}.`;
+// loadFailing reads {"<station-id>": {"at": <epoch ms>}}; anything malformed is
+// ignored so a broken entry can never wedge the page.
+function loadFailing() {
+  const out = new Map();
+  try {
+    const raw = localStorage.getItem(FAILING_KEY);
+    const data = raw ? JSON.parse(raw) : {};
+    if (data && typeof data === 'object') {
+      for (const [id, entry] of Object.entries(data)) {
+        if (id && entry && Number.isFinite(entry.at)) out.set(id, entry.at);
+      }
+    }
+  } catch (err) {
+    // Unreadable or blocked storage: start empty for this session.
   }
-  const count = report.reports || 1;
-  const problems = (report.problems || []).map((p) => PROBLEM_LABELS[p] || p).join(', ');
-  const listeners = count === 1 ? 'listener' : 'listeners';
-  return `Streaming problems — reported by ${count} ${listeners}${problems ? `: ${problems}` : ''}.`;
+  return out;
 }
 
-// reportLink builds the pre-filled issue form URL for a station, or '' when
-// reporting is disabled (a self-hosted instance without a report_url).
-function reportLink(station) {
-  if (!catalog || !catalog.report_url) return '';
+function saveFailing() {
   try {
-    const url = new URL(catalog.report_url);
-    url.searchParams.set('station-id', station.id);
-    if (station.name) url.searchParams.set('station-name', station.name);
-    if (station.stream_url) url.searchParams.set('stream-url', station.stream_url);
-    return url.toString();
+    const data = {};
+    for (const [id, at] of failing) {
+      data[id] = { at };
+    }
+    localStorage.setItem(FAILING_KEY, JSON.stringify(data));
   } catch (err) {
-    return '';
+    // Private mode or a full quota: the flag still applies until the next reload.
   }
+}
+
+function markFailing(id) {
+  failing.set(id, Date.now());
+  saveFailing();
+  tick();
+}
+
+function clearFailing(id) {
+  if (!failing.delete(id)) return;
+  saveFailing();
+  tick();
+}
+
+// formatAge renders a past timestamp as "just now", "5 min ago", "3 h ago" or
+// "2 days ago". Hours are kept up to the 48 h mark so the red label never reads
+// like it has already aged out.
+function formatAge(ms, now = Date.now()) {
+  const minutes = Math.max(0, Math.round((now - ms) / 60000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} days ago`;
+}
+
+// failingFlag describes the local flag of a station, or null when it is not
+// flagged. Fresh failures are red; after FAILING_FRESH_MS the flag turns amber
+// and suggests a retry instead of claiming the stream is broken right now.
+function failingFlag(id, now = Date.now()) {
+  const at = failing.get(id);
+  if (at === undefined) return null;
+  const aged = now - at >= FAILING_FRESH_MS;
+  return {
+    at,
+    aged,
+    text: aged
+      ? `Failed ${formatAge(at, now)} — you can retry when you like.`
+      : `Failing — you marked this ${formatAge(at, now)}.`,
+  };
 }
 
 function computeOnAir(now) {
@@ -194,9 +242,12 @@ function renderPlayer() {
   el.nowName.textContent = current.station.name;
   el.nowMeta.textContent = stationMeta(current.station);
 
-  const warning = reportSummary(current.station.report);
-  el.nowFlag.hidden = warning === '';
-  el.nowFlag.textContent = warning;
+  const flag = failingFlag(current.station.id);
+  el.nowFlag.hidden = flag === null;
+  if (flag) {
+    el.nowFlag.textContent = flag.text;
+    el.nowFlag.classList.toggle('is-aged', flag.aged);
+  }
 }
 
 function renderStations() {
@@ -234,14 +285,23 @@ function renderStations() {
     meta.textContent = stationMeta(entry.station);
     body.append(name, meta);
 
-    // A reported station is flagged, never removed or reordered.
-    const warning = reportSummary(entry.station.report);
-    if (warning) {
+    // A station you marked as failing is flagged, never removed or reordered.
+    const flag = failingFlag(entry.station.id);
+    if (flag) {
       item.classList.add('is-flagged');
-      const flag = document.createElement('p');
-      flag.className = 'flag';
-      flag.textContent = warning;
-      body.append(flag);
+      const box = document.createElement('p');
+      box.className = flag.aged ? 'flag is-aged' : 'flag';
+      box.textContent = flag.text;
+      if (flag.aged) {
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.className = 'flag-dismiss';
+        dismiss.textContent = 'Dismiss';
+        dismiss.title = 'Remove this mark';
+        dismiss.addEventListener('click', () => clearFailing(entry.station.id));
+        box.append(' ', dismiss);
+      }
+      body.append(box);
     }
 
     const actions = document.createElement('div');
@@ -254,17 +314,21 @@ function renderStations() {
     playButton.addEventListener('click', () => play(entry.station));
     actions.append(playButton);
 
-    const href = reportLink(entry.station);
-    if (href) {
-      const report = document.createElement('a');
-      report.className = 'station-report';
-      report.href = href;
-      report.target = '_blank';
-      report.rel = 'noopener noreferrer';
-      report.textContent = 'Report';
-      report.title = 'Report a problem with this station';
-      actions.append(report);
+    // "Failing" marks the station in this browser; once marked the button turns
+    // into "Retry", which clears the mark when the stream actually starts.
+    const markButton = document.createElement('button');
+    markButton.type = 'button';
+    markButton.className = 'station-failing';
+    if (flag) {
+      markButton.textContent = 'Retry';
+      markButton.title = 'Try this station again — a successful start clears the mark';
+      markButton.addEventListener('click', () => play(entry.station));
+    } else {
+      markButton.textContent = 'Failing';
+      markButton.title = 'Mark this station as failing (kept in this browser only)';
+      markButton.addEventListener('click', () => markFailing(entry.station.id));
     }
+    actions.append(markButton);
 
     const hideButton = document.createElement('button');
     hideButton.type = 'button';
@@ -368,11 +432,21 @@ el.hiddenToggle.addEventListener('click', () => {
   tick();
 });
 
-el.audio.addEventListener('playing', () => setStatus('On air.', 'ok'));
+el.audio.addEventListener('playing', () => {
+  setStatus('On air.', 'ok');
+  // A stream that starts playing clears a local failing mark: the retry worked.
+  if (current && failing.has(current.station.id)) {
+    clearFailing(current.station.id);
+  }
+});
 el.audio.addEventListener('waiting', () => setStatus('Buffering…'));
 el.audio.addEventListener('stalled', () => setStatus('The stream stalled — try another station.', 'error'));
 el.audio.addEventListener('error', () => {
   setStatus('That stream could not be played. Try another station.', 'error');
+  // A failed retry counts as a fresh failure: back to red, timestamp updated.
+  if (current && failing.has(current.station.id)) {
+    markFailing(current.station.id);
+  }
 });
 
 setInterval(() => {

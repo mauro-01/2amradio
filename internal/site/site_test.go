@@ -68,7 +68,7 @@ func TestAppJSLoadsOnlyTheRelativeCatalog(t *testing.T) {
 	}
 	for _, forbidden := range []string{"http://", "https://", "github.com", "github.io"} {
 		if strings.Contains(js, forbidden) {
-			t.Errorf("app.js contains %q: external URLs belong in the catalog (report_url) or nowhere", forbidden)
+			t.Errorf("app.js contains %q: the page must not reference any external URL", forbidden)
 		}
 	}
 }
@@ -102,7 +102,6 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 		SchemaVersion int    `json:"schema_version"`
 		GeneratedAt   string `json:"generated_at"`
 		ExpiresAt     string `json:"expires_at"`
-		ReportURL     string `json:"report_url"`
 		Count         int    `json:"count"`
 		Stations      []struct {
 			ID        string `json:"id"`
@@ -146,14 +145,10 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 			break // a sample is enough to catch a broken format
 		}
 	}
-
-	if doc.ReportURL != "" && !strings.HasPrefix(doc.ReportURL, "https://") {
-		t.Errorf("report_url = %q, want an https URL or empty", doc.ReportURL)
-	}
 }
 
 func TestCommittedDataFilesParse(t *testing.T) {
-	for _, file := range []string{"data/location_overrides.json", "data/station_reports.json"} {
+	for _, file := range []string{"data/location_overrides.json"} {
 		t.Run(file, func(t *testing.T) {
 			var doc struct {
 				Version  int                        `json:"version"`
@@ -169,42 +164,6 @@ func TestCommittedDataFilesParse(t *testing.T) {
 				t.Errorf("%s has no stations object", file)
 			}
 		})
-	}
-}
-
-func TestCommittedReportsPointAtRealStations(t *testing.T) {
-	var reports struct {
-		Stations map[string]struct {
-			URL string `json:"url"`
-		} `json:"stations"`
-	}
-	if err := json.Unmarshal([]byte(readFile(t, "data/station_reports.json")), &reports); err != nil {
-		t.Fatalf("station_reports.json: %v", err)
-	}
-	var catalog struct {
-		Stations []struct {
-			ID        string `json:"id"`
-			StreamURL string `json:"stream_url"`
-		} `json:"stations"`
-	}
-	if err := json.Unmarshal([]byte(readFile(t, "data/catalog.json")), &catalog); err != nil {
-		t.Fatalf("catalog.json: %v", err)
-	}
-
-	urls := make(map[string]string, len(catalog.Stations))
-	for _, station := range catalog.Stations {
-		urls[station.ID] = station.StreamURL
-	}
-
-	for id, entry := range reports.Stations {
-		streamURL, ok := urls[id]
-		if !ok {
-			t.Errorf("report for %s: station is not in the committed catalog", id)
-			continue
-		}
-		if entry.URL != "" && entry.URL != streamURL {
-			t.Errorf("report for %s: url %q no longer matches the catalog (%q)", id, entry.URL, streamURL)
-		}
 	}
 }
 

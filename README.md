@@ -10,12 +10,10 @@ no server — and no toolchain beyond Go.
 ```
 cmd/indexer              CLI that builds data/catalog.json
 cmd/preview              tiny static server for local development
-cmd/reports              records station-problem reports (used by a workflow)
-internal/                API client, filtering, timezone resolution, probe, output
+internal/                API client, filtering, timezone resolution, output
 assets/ + index.html     the site (vanilla HTML/CSS/JS + <audio>)
 data/catalog.json        generated catalog (do not edit by hand)
 data/location_overrides.json  learned/manual station timezones
-data/station_reports.json     listener reports -> "Streaming problems" flags
 docs/architecture.md     design, catalog schema, filter rules, CLI reference
 ```
 
@@ -72,32 +70,34 @@ these break:
 - no CDN, fonts, analytics, cookies or third-party scripts — the page is one
   HTML file, one CSS file, one JS module;
 - the only network calls at runtime are `data/catalog.json` (relative) and the
-  audio stream itself;
-- no reference to `github.com` / `github.io` in the frontend: the report link
-  comes from the catalog's `report_url`, so a fork points at itself (or runs
-  `-report-url ""` to switch reporting off);
+  audio stream itself; the frontend never mentions `github.com`, `github.io` or
+  any other external URL (the sole absolute link is the Radio Browser credit);
 - a committed `data/catalog.json` with stations, so a fresh clone works before
   you ever run the indexer;
-- `data/location_overrides.json` and `data/station_reports.json` ship with the
-  repo, so what we learned about stations travels with it.
+- `data/location_overrides.json` ships with the repo, so what we learned about
+  station locations travels with it.
 
-## Reporting a broken station
+## Flagging a failing station (stored in your browser)
 
-Stations are **never removed** because of a report; they get a red
-"Streaming problems" flag instead.
+There is no server and no issue tracker involved: everything below lives in
+`localStorage`, per **browser and origin** (scheme + host + port). Nothing is
+sent anywhere, and the static host never sees it.
 
-- **Hide** (per browser, `localStorage`) removes a station from *your* list
-  immediately — no account, no request.
-- **Report** opens a pre-filled GitHub issue (`.github/ISSUE_TEMPLATE/station-report.yml`).
-  `.github/workflows/station-report.yml` probes the stream, records the result in
-  `data/station_reports.json`, comments on the issue and closes it. Location
-  reports stay open for a manual `data/location_overrides.json` entry.
-- Fix a station upstream and the flag goes away: entries are cleared by
-  `go run ./cmd/reports -reprobe -older-than 168h`, or automatically when the
-  station's `stream_url` changes.
+- **Failing** marks a station as failing right now. The row gets a red
+  `Failing — you marked this 2 h ago.` box and the button becomes **Retry**.
+- After 48 h the box turns amber: `Failed 2 days ago — you can retry when you
+  like.` with a **Dismiss** link. The mark is never dropped automatically.
+- **Retry** (or **Play**) clears the mark as soon as the stream actually
+  starts; if it fails again the timestamp is refreshed and it goes back to red.
+- **Hide** removes a station from *your* list entirely, with a `Show N hidden`
+  toggle.
+- Stations are never removed or reordered because of a flag.
 
-No GitHub? Reports are plain JSON — edit `data/station_reports.json` by hand and
-the next catalog build picks it up.
+What this means in practice: flags do **not** sync between devices or browsers,
+a private window starts empty, and "Clear site data" wipes them. When
+self-hosting, keep one origin: `http://localhost:8080` and
+`http://127.0.0.1:8080` (or another `-addr` port) are different origins and do
+not share flags.
 
 ## How a station gets its timezone
 
