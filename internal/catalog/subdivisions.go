@@ -1,0 +1,173 @@
+package catalog
+
+// subdivision holds everything we know about one ISO 3166-2 subdivision: the
+// IANA zone that applies there, the English name Radio Browser reports in the
+// `state` field, and a reference city used for coordinate based estimates.
+type subdivision struct {
+	Zone string
+	Name string
+	Lat  float64
+	Lon  float64
+}
+
+// subdivisions maps ISO 3166-2 codes to zone/name/reference point. Coordinates
+// are approximate population centres rather than geometric centres, because
+// stations are almost always located in or near cities.
+//
+// Where a subdivision straddles two zones, the zone covering its larger
+// population is used; stations in the exceptions are still reachable through
+// extraGeoPoints below or through data/location_overrides.json.
+var subdivisions = map[string]subdivision{
+	// United States: states, federal district and territories.
+	"US-AL": {"America/Chicago", "Alabama", 33.52, -86.80},
+	"US-AK": {"America/Anchorage", "Alaska", 61.22, -149.90},
+	"US-AZ": {"America/Phoenix", "Arizona", 33.45, -112.07},
+	"US-AR": {"America/Chicago", "Arkansas", 34.75, -92.29},
+	"US-CA": {"America/Los_Angeles", "California", 34.05, -118.24},
+	"US-CO": {"America/Denver", "Colorado", 39.74, -104.99},
+	"US-CT": {"America/New_York", "Connecticut", 41.76, -72.68},
+	"US-DE": {"America/New_York", "Delaware", 39.74, -75.55},
+	"US-DC": {"America/New_York", "District of Columbia", 38.90, -77.04},
+	"US-FL": {"America/New_York", "Florida", 25.76, -80.19},
+	"US-GA": {"America/New_York", "Georgia", 33.75, -84.39},
+	"US-HI": {"Pacific/Honolulu", "Hawaii", 21.31, -157.86},
+	"US-ID": {"America/Boise", "Idaho", 43.62, -116.20},
+	"US-IL": {"America/Chicago", "Illinois", 41.88, -87.63},
+	"US-IN": {"America/Indiana/Indianapolis", "Indiana", 39.77, -86.16},
+	"US-IA": {"America/Chicago", "Iowa", 41.59, -93.62},
+	"US-KS": {"America/Chicago", "Kansas", 37.69, -97.34},
+	"US-KY": {"America/New_York", "Kentucky", 38.25, -85.76},
+	"US-LA": {"America/Chicago", "Louisiana", 29.95, -90.07},
+	"US-ME": {"America/New_York", "Maine", 43.66, -70.26},
+	"US-MD": {"America/New_York", "Maryland", 39.29, -76.61},
+	"US-MA": {"America/New_York", "Massachusetts", 42.36, -71.06},
+	"US-MI": {"America/Detroit", "Michigan", 42.33, -83.05},
+	"US-MN": {"America/Chicago", "Minnesota", 44.98, -93.27},
+	"US-MS": {"America/Chicago", "Mississippi", 32.30, -90.18},
+	"US-MO": {"America/Chicago", "Missouri", 39.10, -94.58},
+	"US-MT": {"America/Denver", "Montana", 45.78, -108.50},
+	"US-NE": {"America/Chicago", "Nebraska", 41.26, -95.93},
+	"US-NV": {"America/Los_Angeles", "Nevada", 36.17, -115.14},
+	"US-NH": {"America/New_York", "New Hampshire", 42.99, -71.46},
+	"US-NJ": {"America/New_York", "New Jersey", 40.74, -74.17},
+	"US-NM": {"America/Denver", "New Mexico", 35.08, -106.65},
+	"US-NY": {"America/New_York", "New York", 40.71, -74.01},
+	"US-NC": {"America/New_York", "North Carolina", 35.23, -80.84},
+	"US-ND": {"America/Chicago", "North Dakota", 46.88, -96.79},
+	"US-OH": {"America/New_York", "Ohio", 39.96, -83.00},
+	"US-OK": {"America/Chicago", "Oklahoma", 35.47, -97.52},
+	"US-OR": {"America/Los_Angeles", "Oregon", 45.52, -122.68},
+	"US-PA": {"America/New_York", "Pennsylvania", 39.95, -75.17},
+	"US-RI": {"America/New_York", "Rhode Island", 41.82, -71.41},
+	"US-SC": {"America/New_York", "South Carolina", 34.00, -81.03},
+	"US-SD": {"America/Chicago", "South Dakota", 43.55, -96.73},
+	"US-TN": {"America/Chicago", "Tennessee", 36.16, -86.78},
+	"US-TX": {"America/Chicago", "Texas", 29.76, -95.37},
+	"US-UT": {"America/Denver", "Utah", 40.76, -111.89},
+	"US-VT": {"America/New_York", "Vermont", 44.48, -73.21},
+	"US-VA": {"America/New_York", "Virginia", 36.85, -75.98},
+	"US-WA": {"America/Los_Angeles", "Washington", 47.61, -122.33},
+	"US-WV": {"America/New_York", "West Virginia", 38.35, -81.63},
+	"US-WI": {"America/Chicago", "Wisconsin", 43.04, -87.91},
+	"US-WY": {"America/Denver", "Wyoming", 41.14, -104.82},
+	"US-PR": {"America/Puerto_Rico", "Puerto Rico", 18.47, -66.11},
+	"US-VI": {"America/St_Thomas", "Virgin Islands", 18.34, -64.93},
+	"US-GU": {"Pacific/Guam", "Guam", 13.48, 144.75},
+	"US-AS": {"Pacific/Pago_Pago", "American Samoa", -14.28, -170.70},
+	"US-MP": {"Pacific/Saipan", "Northern Mariana Islands", 15.18, 145.75},
+
+	// Canada: provinces and territories.
+	"CA-AB": {"America/Edmonton", "Alberta", 51.05, -114.07},
+	"CA-BC": {"America/Vancouver", "British Columbia", 49.28, -123.12},
+	"CA-MB": {"America/Winnipeg", "Manitoba", 49.90, -97.14},
+	"CA-NB": {"America/Moncton", "New Brunswick", 46.09, -64.78},
+	"CA-NL": {"America/St_Johns", "Newfoundland and Labrador", 47.56, -52.71},
+	"CA-NS": {"America/Halifax", "Nova Scotia", 44.65, -63.57},
+	"CA-NT": {"America/Yellowknife", "Northwest Territories", 62.45, -114.37},
+	"CA-NU": {"America/Iqaluit", "Nunavut", 63.75, -68.52},
+	"CA-ON": {"America/Toronto", "Ontario", 43.65, -79.38},
+	"CA-PE": {"America/Halifax", "Prince Edward Island", 46.24, -63.13},
+	"CA-QC": {"America/Toronto", "Quebec", 45.50, -73.57},
+	"CA-SK": {"America/Regina", "Saskatchewan", 50.45, -104.62},
+	"CA-YT": {"America/Whitehorse", "Yukon", 60.72, -135.06},
+
+	// Australia: states and territories.
+	"AU-ACT": {"Australia/Sydney", "Australian Capital Territory", -35.28, 149.13},
+	"AU-NSW": {"Australia/Sydney", "New South Wales", -33.87, 151.21},
+	"AU-NT":  {"Australia/Darwin", "Northern Territory", -12.46, 130.84},
+	"AU-QLD": {"Australia/Brisbane", "Queensland", -27.47, 153.03},
+	"AU-SA":  {"Australia/Adelaide", "South Australia", -34.93, 138.60},
+	"AU-TAS": {"Australia/Hobart", "Tasmania", -42.88, 147.33},
+	"AU-VIC": {"Australia/Melbourne", "Victoria", -37.81, 144.96},
+	"AU-WA":  {"Australia/Perth", "Western Australia", -31.95, 115.86},
+
+	// Brazil: states and federal district.
+	"BR-AC": {"America/Rio_Branco", "Acre", -9.97, -67.81},
+	"BR-AL": {"America/Maceio", "Alagoas", -9.67, -35.74},
+	"BR-AM": {"America/Manaus", "Amazonas", -3.12, -60.02},
+	"BR-AP": {"America/Belem", "Amapá", 0.03, -51.07},
+	"BR-BA": {"America/Bahia", "Bahia", -12.97, -38.50},
+	"BR-CE": {"America/Fortaleza", "Ceará", -3.73, -38.53},
+	"BR-DF": {"America/Sao_Paulo", "Distrito Federal", -15.79, -47.88},
+	"BR-ES": {"America/Sao_Paulo", "Espírito Santo", -20.32, -40.34},
+	"BR-GO": {"America/Sao_Paulo", "Goiás", -16.68, -49.25},
+	"BR-MA": {"America/Fortaleza", "Maranhão", -2.53, -44.30},
+	"BR-MG": {"America/Sao_Paulo", "Minas Gerais", -19.92, -43.94},
+	"BR-MS": {"America/Campo_Grande", "Mato Grosso do Sul", -20.47, -54.62},
+	"BR-MT": {"America/Cuiaba", "Mato Grosso", -15.60, -56.10},
+	"BR-PA": {"America/Belem", "Pará", -1.46, -48.49},
+	"BR-PB": {"America/Fortaleza", "Paraíba", -7.12, -34.86},
+	"BR-PE": {"America/Recife", "Pernambuco", -8.05, -34.88},
+	"BR-PI": {"America/Fortaleza", "Piauí", -5.09, -42.80},
+	"BR-PR": {"America/Sao_Paulo", "Paraná", -25.43, -49.27},
+	"BR-RJ": {"America/Sao_Paulo", "Rio de Janeiro", -22.91, -43.17},
+	"BR-RN": {"America/Fortaleza", "Rio Grande do Norte", -5.79, -35.21},
+	"BR-RO": {"America/Porto_Velho", "Rondônia", -8.76, -63.90},
+	"BR-RR": {"America/Boa_Vista", "Roraima", 2.82, -60.67},
+	"BR-RS": {"America/Sao_Paulo", "Rio Grande do Sul", -30.03, -51.23},
+	"BR-SC": {"America/Sao_Paulo", "Santa Catarina", -27.59, -48.55},
+	"BR-SE": {"America/Maceio", "Sergipe", -10.91, -37.07},
+	"BR-SP": {"America/Sao_Paulo", "São Paulo", -23.55, -46.63},
+	"BR-TO": {"America/Araguaina", "Tocantins", -10.18, -48.33},
+
+	// Mexico: states.
+	"MX-AGU": {"America/Mexico_City", "Aguascalientes", 21.88, -102.29},
+	"MX-BCN": {"America/Tijuana", "Baja California", 32.51, -117.04},
+	"MX-BCS": {"America/Mazatlan", "Baja California Sur", 24.14, -110.31},
+	"MX-CAM": {"America/Merida", "Campeche", 19.83, -90.53},
+	"MX-CHH": {"America/Chihuahua", "Chihuahua", 28.63, -106.07},
+	"MX-CHP": {"America/Mexico_City", "Chiapas", 16.75, -93.12},
+	"MX-CMX": {"America/Mexico_City", "Ciudad de México", 19.43, -99.13},
+	"MX-COA": {"America/Monterrey", "Coahuila", 25.42, -101.00},
+	"MX-COL": {"America/Mexico_City", "Colima", 19.24, -103.72},
+	"MX-DUR": {"America/Mexico_City", "Durango", 24.02, -104.65},
+	"MX-GRO": {"America/Mexico_City", "Guerrero", 17.55, -99.50},
+	"MX-GUA": {"America/Mexico_City", "Guanajuato", 21.12, -101.68},
+	"MX-HID": {"America/Mexico_City", "Hidalgo", 20.12, -98.74},
+	"MX-JAL": {"America/Mexico_City", "Jalisco", 20.66, -103.35},
+	"MX-MEX": {"America/Mexico_City", "México", 19.29, -99.66},
+	"MX-MIC": {"America/Mexico_City", "Michoacán", 19.71, -101.19},
+	"MX-MOR": {"America/Mexico_City", "Morelos", 18.92, -99.23},
+	"MX-NAY": {"America/Mazatlan", "Nayarit", 21.50, -104.89},
+	"MX-NLE": {"America/Monterrey", "Nuevo León", 25.69, -100.32},
+	"MX-OAX": {"America/Mexico_City", "Oaxaca", 17.07, -96.72},
+	"MX-PUE": {"America/Mexico_City", "Puebla", 19.04, -98.21},
+	"MX-QUE": {"America/Mexico_City", "Querétaro", 20.59, -100.39},
+	"MX-ROO": {"America/Cancun", "Quintana Roo", 21.16, -86.85},
+	"MX-SIN": {"America/Mazatlan", "Sinaloa", 24.81, -107.39},
+	"MX-SLP": {"America/Mexico_City", "San Luis Potosí", 22.15, -100.98},
+	"MX-SON": {"America/Hermosillo", "Sonora", 29.07, -110.95},
+	"MX-TAB": {"America/Mexico_City", "Tabasco", 17.99, -92.95},
+	"MX-TAM": {"America/Monterrey", "Tamaulipas", 22.23, -97.86},
+	"MX-TLA": {"America/Mexico_City", "Tlaxcala", 19.32, -98.24},
+	"MX-VER": {"America/Mexico_City", "Veracruz", 19.17, -96.13},
+	"MX-YUC": {"America/Merida", "Yucatán", 20.97, -89.62},
+	"MX-ZAC": {"America/Mexico_City", "Zacatecas", 22.77, -102.58},
+
+	// Multi-zone countries where one subdivision sits outside the country's
+	// dominant zone.
+	"ES-CN":  {"Atlantic/Canary", "Canarias", 28.12, -15.43},
+	"PT-20":  {"Atlantic/Azores", "Azores", 37.74, -25.67},
+	"PT-30":  {"Atlantic/Madeira", "Madeira", 32.65, -16.91},
+	"NZ-CIT": {"Pacific/Chatham", "Chatham Islands", -43.95, -176.55},
+}

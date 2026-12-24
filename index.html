@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>2amradio</title>
+    <meta
+      name="description"
+      content="Live radio from places where the local time is about 2:00 AM."
+    />
+    <link rel="stylesheet" href="assets/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="header">
+        <h1>2amradio</h1>
+        <p class="tagline">
+          Radio from places where the local time is between 2:00 and 3:00&nbsp;AM.
+        </p>
+      </header>
+
+      <section class="player" id="player" hidden aria-live="polite">
+        <div class="now">
+          <p class="now-time" id="now-time">--:--</p>
+          <h2 class="now-name" id="now-name"></h2>
+          <p class="now-meta" id="now-meta"></p>
+        </div>
+        <audio id="audio" controls preload="none"></audio>
+        <p class="status" id="status"></p>
+        <button class="next" id="next" type="button">Another station</button>
+      </section>
+
+      <section class="list">
+        <div class="list-head">
+          <h2>On air now</h2>
+          <span class="count" id="count"></span>
+        </div>
+        <ul class="stations" id="stations"></ul>
+        <p class="empty" id="empty" hidden>
+          It is not between 2:00 and 3:00&nbsp;AM anywhere in the catalog right now.
+          Try again in a little while.
+        </p>
+      </section>
+
+      <footer class="footer">
+        <p id="catalog-meta" class="meta"></p>
+        <p class="meta">
+          Streams come from the
+          <a href="https://www.radio-browser.info/" rel="noopener noreferrer">Radio Browser</a>
+          community. Nothing is recorded here; the audio plays straight from each station.
+        </p>
+      </footer>
+    </main>
+
+    <script type="module" src="assets/app.js"></script>
+  </body>
+</html>

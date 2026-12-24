@@ -1,0 +1,6 @@
+# Pages staging directory, built by the workflow
+/public/
+
+# locally built binaries
+/indexer
+/preview
