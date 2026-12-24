@@ -82,11 +82,135 @@ func TestStylesheetHasNoExternalResources(t *testing.T) {
 	}
 }
 
+// messagesJSON pulls the strict-JSON MESSAGES table out of assets/i18n.js. The
+// module is written so the table between "export const MESSAGES = " and the
+// closing brace at column zero is plain JSON, which keeps this check exact.
+func messagesJSON(t *testing.T) (string, map[string]map[string]json.RawMessage) {
+	t.Helper()
+	js := readFile(t, "assets/i18n.js")
+	start := strings.Index(js, "export const MESSAGES = ")
+	if start < 0 {
+		t.Fatal("assets/i18n.js does not export MESSAGES")
+	}
+	body := js[start:]
+	open := strings.Index(body, "{")
+	end := strings.Index(body, "\n}\n")
+	if open < 0 || end < 0 || end < open {
+		t.Fatal("could not find the MESSAGES object literal in assets/i18n.js")
+	}
+	var messages map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body[open:end+2]), &messages); err != nil {
+		t.Fatalf("MESSAGES is not strict JSON: %v", err)
+	}
+	return js, messages
+}
+
+// emptyMessage reports whether a message value is blank, either as "" or as an
+// object of plural forms with an empty entry.
+func emptyMessage(raw json.RawMessage) bool {
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return strings.TrimSpace(s) == ""
+	}
+	var forms map[string]string
+	if err := json.Unmarshal(raw, &forms); err != nil {
+		return true
+	}
+	if len(forms) == 0 {
+		return true
+	}
+	for _, value := range forms {
+		if strings.TrimSpace(value) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// TestEveryLanguageDefinesTheSameKeys is what keeps nine translations in step:
+// a key added to English must be added everywhere, and nothing may be blank.
+func TestEveryLanguageDefinesTheSameKeys(t *testing.T) {
+	js, messages := messagesJSON(t)
+
+	// The picker list and the tables have to agree.
+	for _, match := range regexp.MustCompile(`code: '([a-z]{2})'`).FindAllStringSubmatch(js, -1) {
+		if _, ok := messages[match[1]]; !ok {
+			t.Errorf("language %q is listed in LANGUAGES but has no messages", match[1])
+		}
+	}
+	if len(messages) != 9 {
+		t.Errorf("MESSAGES has %d languages, want 9", len(messages))
+	}
+
+	reference := messages["en"]
+	if len(reference) == 0 {
+		t.Fatal("the en table is empty")
+	}
+	for code, table := range messages {
+		for key := range reference {
+			raw, ok := table[key]
+			if !ok {
+				t.Errorf("%s is missing the key %q", code, key)
+				continue
+			}
+			if emptyMessage(raw) {
+				t.Errorf("%s.%s is empty", code, key)
+			}
+		}
+		for key := range table {
+			if _, ok := reference[key]; !ok {
+				t.Errorf("%s defines %q, which en does not have", code, key)
+			}
+		}
+	}
+}
+
+// TestEveryMessageKeyIsUsedAndEveryUsedKeyExists keeps the tables and the page
+// from drifting apart in either direction.
+func TestEveryMessageKeyIsUsedAndEveryUsedKeyExists(t *testing.T) {
+	js, messages := messagesJSON(t)
+
+	defined := make(map[string]bool, len(messages["en"]))
+	for key := range messages["en"] {
+		defined[key] = true
+	}
+
+	used := map[string]bool{}
+	attr := regexp.MustCompile(`data-i18n(?:-[a-z-]+)?="([a-z_]+)"`)
+	for _, match := range attr.FindAllStringSubmatch(readFile(t, "index.html"), -1) {
+		used[match[1]] = true
+	}
+	call := regexp.MustCompile(`\bt\('([a-z_]+)'`)
+	for _, file := range []string{"assets/app.js", "assets/i18n.js"} {
+		for _, match := range call.FindAllStringSubmatch(readFile(t, file), -1) {
+			used[match[1]] = true
+		}
+	}
+
+	for key := range used {
+		if !defined[key] {
+			t.Errorf("%q is used by the page but missing from the en messages", key)
+		}
+	}
+	for key := range defined {
+		if !used[key] {
+			t.Errorf("%q is defined in en but never used", key)
+		}
+	}
+
+	for _, forbidden := range []string{"http://", "https://"} {
+		if strings.Contains(js, forbidden) {
+			t.Errorf("assets/i18n.js contains %q: translations must not reference external URLs", forbidden)
+		}
+	}
+}
+
 // TestStaticHostLayout checks the files a self-hoster copies are all present.
 func TestStaticHostLayout(t *testing.T) {
 	for _, name := range []string{
 		"index.html",
 		"assets/app.js",
+		"assets/i18n.js",
 		"assets/styles.css",
 		"assets/logo.png",
 		"assets/favicon.png",

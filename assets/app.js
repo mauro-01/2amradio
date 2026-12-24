@@ -3,6 +3,17 @@
 // Reads data/catalog.json (produced by cmd/indexer), works out which stations
 // are near 2:00 AM local time right now, and plays the chosen stream in an
 // <audio> element. Refreshes are driven by the catalog's own expires_at.
+// Every piece of text on the page comes from assets/i18n.js.
+
+import {
+  LANGUAGES,
+  detectLanguage,
+  isSupported,
+  language,
+  setLanguage,
+  t,
+  translateDocument,
+} from './i18n.js';
 
 const CATALOG_URL = 'data/catalog.json';
 // A station is listed only while its own local time is inside the 02:00–03:00
@@ -18,6 +29,9 @@ const RETRY_MS = 60_000;
 const HIDDEN_KEY = '2amradio.hidden';
 const FAILING_KEY = '2amradio.failing';
 const FAVORITES_KEY = '2amradio.favorites';
+// The chosen language and the autoplay setting are the same kind of preference:
+// one small JSON object in this browser, never on a server.
+const LANGUAGE_KEY = '2amradio.lang';
 // A station you marked as failing stays red for this long, then turns amber and
 // suggests a retry. It is never forgotten on its own.
 const FAILING_FRESH_MS = 48 * 60 * 60 * 1000;
@@ -46,6 +60,8 @@ const el = {
   meta: document.getElementById('catalog-meta'),
   storageCounts: document.getElementById('storage-counts'),
   clearStorage: document.getElementById('clear-storage'),
+  lang: document.getElementById('lang'),
+  credit: document.getElementById('credit'),
 };
 
 let catalog = null;
@@ -62,7 +78,6 @@ let showHidden = false;
 let favoritesOnly = false;
 let noticeText = '';
 let noticeUntil = 0;
-const emptyText = el.empty.textContent;
 
 // One formatter per timezone; there are only a couple of hundred of them.
 const formatters = new Map();
@@ -202,12 +217,12 @@ function clearFailing(id) {
 // like it has already aged out.
 function formatAge(ms, now = Date.now()) {
   const minutes = Math.max(0, Math.round((now - ms) / 60000));
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return t('age_just_now');
+  if (minutes < 60) return t('age_minutes', { n: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours} h ago`;
+  if (hours < 48) return t('age_hours', { n: hours });
   const days = Math.floor(hours / 24);
-  return `${days} days ago`;
+  return t('age_days', { n: days });
 }
 
 // failingFlag describes the local flag of a station, or null when it is not
@@ -221,8 +236,8 @@ function failingFlag(id, now = Date.now()) {
     at,
     aged,
     text: aged
-      ? `Failed ${formatAge(at, now)} — you can retry when you like.`
-      : `Failing — you marked this ${formatAge(at, now)}.`,
+      ? t('failing_aged', { age: formatAge(at, now) })
+      : t('failing_you_marked', { age: formatAge(at, now) }),
   };
 }
 
@@ -323,7 +338,7 @@ function rollover() {
   showHidden = false;
   setStatus('');
   if (name) {
-    noticeText = `${name}: it is 3:00 AM there — starting a fresh list.`;
+    noticeText = t('rollover_notice', { name });
     noticeUntil = Date.now() + NOTICE_MS;
   }
 }
@@ -368,7 +383,7 @@ function renderPlayer() {
   const saved = favorites.has(current.station.id);
   el.nowFav.textContent = saved ? '★' : '☆';
   el.nowFav.setAttribute('aria-pressed', saved ? 'true' : 'false');
-  el.nowFav.title = saved ? 'Saved as a favorite — click to remove' : 'Save as a favorite (kept in this browser only)';
+  el.nowFav.title = saved ? t('title_fav_saved') : t('title_fav_save');
 
   const flag = failingFlag(current.station.id);
   el.nowFlag.hidden = flag === null;
@@ -381,18 +396,22 @@ function renderPlayer() {
 function renderStations() {
   el.list.replaceChildren();
 
-  el.count.textContent = visible.length ? `${visible.length} at 2 AM` : '';
+  el.count.textContent = visible.length ? t('at_two_am', { n: visible.length }) : '';
   el.hiddenToggle.hidden = hidden.size === 0;
-  el.hiddenToggle.textContent = showHidden ? `Hide ${hidden.size} hidden` : `Show ${hidden.size} hidden`;
+  el.hiddenToggle.textContent = showHidden
+    ? t('hide_hidden', { n: hidden.size })
+    : t('show_hidden', { n: hidden.size });
   el.favToggle.hidden = favorites.size === 0;
-  el.favToggle.textContent = favoritesOnly ? 'Show all' : `★ only (${favorites.size})`;
+  el.favToggle.textContent = favoritesOnly
+    ? t('show_all')
+    : t('favorites_only', { n: favorites.size });
 
   if (visible.length === 0 && favoritesOnly && favorites.size > 0) {
-    el.empty.textContent = 'None of your favorites is at 2 AM right now.';
+    el.empty.textContent = t('empty_favorites');
   } else if (visible.length === 0 && onAir.length > 0) {
-    el.empty.textContent = 'Every station in this hour is hidden — use the button above to show them.';
+    el.empty.textContent = t('empty_hidden');
   } else {
-    el.empty.textContent = emptyText;
+    el.empty.textContent = t('empty_list');
   }
   el.empty.hidden = visible.length > 0;
 
@@ -417,7 +436,7 @@ function renderStations() {
       const star = document.createElement('span');
       star.className = 'station-star';
       star.textContent = '★ ';
-      star.title = 'Saved as a favorite';
+      star.title = t('title_star_saved');
       name.append(star);
     }
     name.append(entry.station.name);
@@ -437,8 +456,8 @@ function renderStations() {
         const dismiss = document.createElement('button');
         dismiss.type = 'button';
         dismiss.className = 'flag-dismiss';
-        dismiss.textContent = 'Dismiss';
-        dismiss.title = 'Remove this mark';
+        dismiss.textContent = t('btn_dismiss');
+        dismiss.title = t('title_dismiss');
         dismiss.addEventListener('click', () => clearFailing(entry.station.id));
         box.append(' ', dismiss);
       }
@@ -453,14 +472,14 @@ function renderStations() {
     favButton.className = 'station-fav';
     favButton.textContent = isFavorite ? '★' : '☆';
     favButton.setAttribute('aria-pressed', isFavorite ? 'true' : 'false');
-    favButton.title = isFavorite ? 'Remove from favorites' : 'Save as a favorite (kept in this browser only)';
+    favButton.title = isFavorite ? t('title_fav_remove') : t('title_fav_save');
     favButton.addEventListener('click', () => toggleFavorite(entry.station.id));
     actions.append(favButton);
 
     const playButton = document.createElement('button');
     playButton.type = 'button';
     playButton.className = 'station-play';
-    playButton.textContent = isCurrent ? 'Playing' : 'Play';
+    playButton.textContent = isCurrent ? t('btn_playing') : t('btn_play');
     playButton.addEventListener('click', () => play(entry.station));
     actions.append(playButton);
 
@@ -470,12 +489,12 @@ function renderStations() {
     markButton.type = 'button';
     markButton.className = 'station-failing';
     if (flag) {
-      markButton.textContent = 'Retry';
-      markButton.title = 'Try this station again — a successful start clears the mark';
+      markButton.textContent = t('btn_retry');
+      markButton.title = t('title_failing_retry');
       markButton.addEventListener('click', () => play(entry.station));
     } else {
-      markButton.textContent = 'Failing';
-      markButton.title = 'Mark this station as failing (kept in this browser only)';
+      markButton.textContent = t('btn_failing');
+      markButton.title = t('title_failing_mark');
       markButton.addEventListener('click', () => markFailing(entry.station.id));
     }
     actions.append(markButton);
@@ -483,8 +502,8 @@ function renderStations() {
     const hideButton = document.createElement('button');
     hideButton.type = 'button';
     hideButton.className = 'station-hide';
-    hideButton.textContent = hidden.has(entry.station.id) ? 'Unhide' : 'Hide';
-    hideButton.title = 'Hide in this browser only';
+    hideButton.textContent = hidden.has(entry.station.id) ? t('btn_unhide') : t('btn_hide');
+    hideButton.title = t('title_hide');
     hideButton.addEventListener('click', () => toggleHidden(entry.station.id));
     actions.append(hideButton);
 
@@ -498,12 +517,13 @@ function play(station) {
   currentId = station.id;
   current = { station, minutes: localMinutes(station, new Date()) ?? 0 };
   el.audio.src = station.stream_url;
-  setStatus('Connecting…');
+  setStatus(t('status_connecting'));
   tick(); // player, list and the rollover countdown all follow the new station
   const attempt = el.audio.play();
   if (attempt && typeof attempt.then === 'function') {
-    attempt.catch(() => {
-      setStatus('Playback was blocked — press play in the player above.', 'error');
+    attempt.catch((err) => {
+      if (err && err.name === 'AbortError') return; // superseded by a newer play()
+      setStatus(t('status_error'), 'error');
     });
   }
 }
@@ -521,19 +541,22 @@ function updateMeta() {
   for (const station of catalog.stations) {
     if (station.timezone || typeof station.utc_offset_minutes === 'number') withZone++;
   }
-  const generated = catalog.generated_at ? new Date(catalog.generated_at).toLocaleString() : 'unknown';
+  const built = catalog.generated_at
+    ? t('catalog_meta_built', {
+        date: new Date(catalog.generated_at).toLocaleString(language()),
+      })
+    : '';
   const skipped = catalog.stations.length - withZone;
   el.meta.textContent =
-    `${catalog.stations.length} stations in the catalog` +
-    (skipped ? ` (${skipped} without a usable timezone)` : '') +
-    `, built ${generated}.`;
+    t('catalog_meta', { n: catalog.stations.length }) +
+    (skipped ? t('catalog_meta_skipped', { n: skipped }) : '') +
+    built;
 
-  const parts = [
-    `${favorites.size} favorite${favorites.size === 1 ? '' : 's'}`,
-    `${failing.size} failing`,
-    `${hidden.size} hidden`,
-  ];
-  el.storageCounts.textContent = `Stored in this browser: ${parts.join(' · ')}.`;
+  el.storageCounts.textContent = t('stored_counts', {
+    favorites: t('count_favorites', { n: favorites.size }),
+    failing: t('count_failing', { n: failing.size }),
+    hidden: t('count_hidden', { n: hidden.size }),
+  });
 }
 
 // renderBoundary drives the countdown and the rollover banner.
@@ -543,7 +566,8 @@ function renderBoundary(now) {
 
   el.boundary.hidden = minutes === null;
   if (minutes !== null) {
-    el.boundary.textContent = minutes <= 0 ? 'updating now' : `updates in ${minutes} min`;
+    el.boundary.textContent =
+      minutes <= 0 ? t('updates_now') : t('updates_in', { n: minutes });
     el.boundary.classList.toggle('is-soon', minutes <= WARN_MINUTES);
   }
 
@@ -554,9 +578,7 @@ function renderBoundary(now) {
   }
   if (minutes !== null && minutes <= WARN_MINUTES) {
     el.notice.textContent =
-      minutes <= 0
-        ? 'Radio list is updating now…'
-        : `Radio list is updating in ${minutes} minute${minutes === 1 ? '' : 's'}`;
+      minutes <= 0 ? t('notify_updating_now') : t('notify_updating_in', { n: minutes });
     el.notice.hidden = false;
     return;
   }
@@ -625,11 +647,73 @@ async function loadCatalog() {
     tick();
     scheduleRefresh();
   } catch (err) {
-    el.meta.textContent = `Could not load the catalog (${err.message}). Retrying shortly…`;
+    el.meta.textContent = t('catalog_error', { error: err.message });
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(loadCatalog, RETRY_MS);
   }
 }
+
+// --- language -------------------------------------------------------------
+
+// loadLanguage prefers an explicit choice stored in this browser and otherwise
+// asks the browser's own preference list.
+function loadLanguage() {
+  try {
+    const raw = localStorage.getItem(LANGUAGE_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    if (data && isSupported(data.code)) return data.code;
+  } catch (err) {
+    // Unreadable or blocked storage: fall through to the browser language.
+  }
+  return detectLanguage(navigator.languages ?? [navigator.language]);
+}
+
+function saveLanguage(code) {
+  try {
+    localStorage.setItem(LANGUAGE_KEY, JSON.stringify({ code, at: Date.now() }));
+  } catch (err) {
+    // Private mode or a full quota: the choice simply does not persist.
+  }
+}
+
+function buildLanguageSelect() {
+  el.lang.replaceChildren();
+  for (const entry of LANGUAGES) {
+    const option = document.createElement('option');
+    option.value = entry.code;
+    option.textContent = `${entry.flag} ${entry.name}`;
+    el.lang.append(option);
+  }
+  el.lang.value = language();
+}
+
+// renderCredit wraps the translated sentence around the existing Radio Browser
+// link, which stays in index.html: no URL literal ends up in this script.
+function renderCredit() {
+  const link = document.getElementById('credit-link');
+  if (!link) return;
+  const fragment = document.createDocumentFragment();
+  t('credit')
+    .split('{site}')
+    .forEach((part, index) => {
+      if (index > 0) fragment.append(link);
+      if (part) fragment.append(document.createTextNode(part));
+    });
+  el.credit.replaceChildren(fragment);
+}
+
+function applyLanguage() {
+  translateDocument();
+  renderCredit();
+  if (el.lang.value !== language()) el.lang.value = language();
+}
+
+el.lang.addEventListener('change', () => {
+  setLanguage(el.lang.value);
+  saveLanguage(language());
+  applyLanguage();
+  tick();
+});
 
 el.next.addEventListener('click', playNext);
 
@@ -650,8 +734,7 @@ el.nowFav.addEventListener('click', () => {
 el.clearStorage.addEventListener('click', () => {
   const total = favorites.size + failing.size + hidden.size;
   if (total === 0) return;
-  const label = `${total} saved item${total === 1 ? '' : 's'}`;
-  if (!window.confirm(`Clear ${label} from this browser? This cannot be undone.`)) return;
+  if (!window.confirm(t('confirm_clear', { n: total }))) return;
   favorites = new Map();
   failing = new Map();
   hidden = new Set();
@@ -664,16 +747,16 @@ el.clearStorage.addEventListener('click', () => {
 });
 
 el.audio.addEventListener('playing', () => {
-  setStatus('On air.', 'ok');
+  setStatus(t('status_on_air'), 'ok');
   // A stream that starts playing clears a local failing mark: the retry worked.
   if (current && failing.has(current.station.id)) {
     clearFailing(current.station.id);
   }
 });
-el.audio.addEventListener('waiting', () => setStatus('Buffering…'));
-el.audio.addEventListener('stalled', () => setStatus('The stream stalled — try another station.', 'error'));
+el.audio.addEventListener('waiting', () => setStatus(t('status_buffering')));
+el.audio.addEventListener('stalled', () => setStatus(t('status_stalled'), 'error'));
 el.audio.addEventListener('error', () => {
-  setStatus('That stream could not be played. Try another station.', 'error');
+  setStatus(t('status_error'), 'error');
   // A failed retry counts as a fresh failure: back to red, timestamp updated.
   if (current && failing.has(current.station.id)) {
     markFailing(current.station.id);
@@ -690,6 +773,10 @@ document.addEventListener('visibilitychange', () => {
   if (!Number.isFinite(expires) || Date.now() >= expires) loadCatalog();
   else tick();
 });
+
+setLanguage(loadLanguage());
+buildLanguageSelect();
+applyLanguage();
 
 loadCatalog();
 

@@ -24,9 +24,17 @@
             height="72"
           />
         </h1>
-        <p class="tagline">
+        <p class="tagline" data-i18n="tagline">
           Radio from places where the local time is between 2:00 and 3:00&nbsp;AM.
         </p>
+        <div class="header-tools">
+          <select
+            class="lang-select"
+            id="lang"
+            data-i18n-aria-label="language_label"
+            aria-label="Language"
+          ></select>
+        </div>
       </header>
 
       <section class="player" id="player" hidden aria-live="polite">
@@ -41,12 +49,14 @@
         </div>
         <audio id="audio" controls preload="none"></audio>
         <p class="status" id="status"></p>
-        <button class="next" id="next" type="button">Another station</button>
+        <button class="next" id="next" type="button" data-i18n="another_station">
+          Another station
+        </button>
       </section>
 
       <section class="list">
         <div class="list-head">
-          <h2>On air now</h2>
+          <h2 data-i18n="on_air_now">On air now</h2>
           <div class="list-head-right">
             <span class="boundary" id="boundary" hidden></span>
             <span class="count" id="count"></span>
@@ -56,7 +66,7 @@
         </div>
         <p class="notice" id="notice" role="status" hidden></p>
         <ul class="stations" id="stations"></ul>
-        <p class="empty" id="empty" hidden>
+        <p class="empty" id="empty" data-i18n="empty_list" hidden>
           It is not between 2:00 and 3:00&nbsp;AM anywhere in the catalog right now.
           Try again in a little while.
         </p>
@@ -64,22 +74,23 @@
 
       <footer class="footer">
         <p id="catalog-meta" class="meta"></p>
-        <p class="meta">
-          Streams come from the
-          <a href="https://www.radio-browser.info/" rel="noopener noreferrer">Radio Browser</a>
-          community. Nothing is recorded here; the audio plays straight from each station.
+        <p class="meta" id="credit">
+          <a
+            id="credit-link"
+            href="https://www.radio-browser.info/"
+            rel="noopener noreferrer"
+          >Radio Browser</a>
         </p>
 
         <details class="storage">
-          <summary>Where is my data stored?</summary>
-          <p class="meta">
-            Favorites (★), hidden stations and “Failing” marks are kept only in this browser —
-            never on a server. Clearing your browsing data, using another browser or device, a
-            different address (for example <code>localhost</code> vs <code>127.0.0.1</code>), or a
-            private window means they start empty.
+          <summary data-i18n="storage_summary">Where is my data stored?</summary>
+          <p class="meta" data-i18n="storage_body">
+            Favorites (★), hidden stations and “Failing” marks are kept only in this browser.
           </p>
           <p class="meta" id="storage-counts"></p>
-          <button class="storage-clear" id="clear-storage" type="button">Clear saved data</button>
+          <button class="storage-clear" id="clear-storage" type="button" data-i18n="clear_saved">
+            Clear saved data
+          </button>
         </details>
       </footer>
     </main>
