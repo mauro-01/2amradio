@@ -23,7 +23,10 @@
       <section class="player" id="player" hidden aria-live="polite">
         <div class="now">
           <p class="now-time" id="now-time">--:--</p>
-          <h2 class="now-name" id="now-name"></h2>
+          <h2 class="now-name">
+            <span id="now-name-text"></span>
+            <button class="now-fav" id="now-fav" type="button" aria-pressed="false">☆</button>
+          </h2>
           <p class="now-meta" id="now-meta"></p>
           <p class="flag" id="now-flag" hidden></p>
         </div>
@@ -36,10 +39,13 @@
         <div class="list-head">
           <h2>On air now</h2>
           <div class="list-head-right">
+            <span class="boundary" id="boundary" hidden></span>
             <span class="count" id="count"></span>
+            <button class="hidden-toggle" id="fav-toggle" type="button" hidden></button>
             <button class="hidden-toggle" id="hidden-toggle" type="button" hidden></button>
           </div>
         </div>
+        <p class="notice" id="notice" role="status" hidden></p>
         <ul class="stations" id="stations"></ul>
         <p class="empty" id="empty" hidden>
           It is not between 2:00 and 3:00&nbsp;AM anywhere in the catalog right now.
@@ -54,6 +60,18 @@
           <a href="https://www.radio-browser.info/" rel="noopener noreferrer">Radio Browser</a>
           community. Nothing is recorded here; the audio plays straight from each station.
         </p>
+
+        <details class="storage">
+          <summary>Where is my data stored?</summary>
+          <p class="meta">
+            Favorites (★), hidden stations and “Failing” marks are kept only in this browser —
+            never on a server. Clearing your browsing data, using another browser or device, a
+            different address (for example <code>localhost</code> vs <code>127.0.0.1</code>), or a
+            private window means they start empty.
+          </p>
+          <p class="meta" id="storage-counts"></p>
+          <button class="storage-clear" id="clear-storage" type="button">Clear saved data</button>
+        </details>
       </footer>
     </main>
 

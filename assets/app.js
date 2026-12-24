@@ -13,38 +13,55 @@ const MAX_LISTED = 40;
 const TICK_MS = 30_000;
 const MIN_REFRESH_MS = 60_000;
 const RETRY_MS = 60_000;
-// Both lists live in this browser only: no account, no request, nothing shared.
+// All of these lists live in this browser only: no account, no request, nothing
+// shared.
 const HIDDEN_KEY = '2amradio.hidden';
 const FAILING_KEY = '2amradio.failing';
+const FAVORITES_KEY = '2amradio.favorites';
 // A station you marked as failing stays red for this long, then turns amber and
 // suggests a retry. It is never forgotten on its own.
 const FAILING_FRESH_MS = 48 * 60 * 60 * 1000;
+// The rollover banner appears this many minutes before the next list change.
+const WARN_MINUTES = 5;
+// How long the "starting a fresh list" notice stays on screen.
+const NOTICE_MS = 10_000;
 
 const el = {
   player: document.getElementById('player'),
   nowTime: document.getElementById('now-time'),
-  nowName: document.getElementById('now-name'),
+  nowName: document.getElementById('now-name-text'),
   nowMeta: document.getElementById('now-meta'),
   nowFlag: document.getElementById('now-flag'),
+  nowFav: document.getElementById('now-fav'),
   audio: document.getElementById('audio'),
   status: document.getElementById('status'),
   next: document.getElementById('next'),
   list: document.getElementById('stations'),
   count: document.getElementById('count'),
   hiddenToggle: document.getElementById('hidden-toggle'),
+  favToggle: document.getElementById('fav-toggle'),
+  boundary: document.getElementById('boundary'),
+  notice: document.getElementById('notice'),
   empty: document.getElementById('empty'),
   meta: document.getElementById('catalog-meta'),
+  storageCounts: document.getElementById('storage-counts'),
+  clearStorage: document.getElementById('clear-storage'),
 };
 
 let catalog = null;
 let onAir = []; // every station in its 02:00–03:00 hour
-let visible = []; // onAir minus the stations hidden in this browser
+let visible = []; // onAir minus the stations hidden/filtered in this browser
 let currentId = null;
 let current = null; // { station, minutes }
 let refreshTimer = null;
+let boundaryTimer = null;
 let hidden = loadHidden(); // station ids hidden in this browser only
 let failing = loadFailing(); // station id -> epoch ms of the last failure mark
+let favorites = loadFavorites(); // station id -> epoch ms of when it was saved
 let showHidden = false;
+let favoritesOnly = false;
+let noticeText = '';
+let noticeUntil = 0;
 const emptyText = el.empty.textContent;
 
 // One formatter per timezone; there are only a couple of hundred of them.
@@ -209,6 +226,108 @@ function failingFlag(id, now = Date.now()) {
   };
 }
 
+// Favorites are a marker, not a separate list: a station shows its star again
+// whenever it comes back into the 2 AM hour.
+function loadFavorites() {
+  const out = new Map();
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    const data = raw ? JSON.parse(raw) : {};
+    if (data && typeof data === 'object') {
+      for (const [id, entry] of Object.entries(data)) {
+        if (id && entry && Number.isFinite(entry.at)) out.set(id, entry.at);
+      }
+    }
+  } catch (err) {
+    // Unreadable or blocked storage: start empty for this session.
+  }
+  return out;
+}
+
+function saveFavorites() {
+  try {
+    const data = {};
+    for (const [id, at] of favorites) {
+      data[id] = { at };
+    }
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(data));
+  } catch (err) {
+    // Private mode or a full quota: the star still shows until the next reload.
+  }
+}
+
+function toggleFavorite(id) {
+  if (favorites.has(id)) favorites.delete(id);
+  else favorites.set(id, Date.now());
+  saveFavorites();
+  tick();
+}
+
+// minutesUntilNext returns how many minutes until the local clock reaches
+// target, in 1..1440 ("right now" counts as a full day away).
+function minutesUntilNext(minutes, target) {
+  const delta = (target - minutes + 1440) % 1440;
+  return delta === 0 ? 1440 : delta;
+}
+
+// msToNextMinute is how long until the local clock rolls to a new minute.
+function msToNextMinute(now) {
+  return 60_000 - (now.getSeconds() * 1000 + now.getMilliseconds());
+}
+
+// nextListChange returns when any station will next enter 02:00 or leave 03:00.
+function nextListChange(now) {
+  if (!catalog) return null;
+  let best = null;
+  for (const station of catalog.stations) {
+    const minutes = localMinutes(station, now);
+    if (minutes === null) continue;
+    const delta = Math.min(
+      minutesUntilNext(minutes, WINDOW_START_MINUTES),
+      minutesUntilNext(minutes, WINDOW_END_MINUTES),
+    );
+    if (best === null || delta < best) best = delta;
+  }
+  if (best === null) return null;
+  return now.getTime() + msToNextMinute(now) + (best - 1) * 60_000;
+}
+
+// nextEventAt is the next list change, or the moment the station being played
+// leaves its 2 AM hour — whichever comes first.
+function nextEventAt(now) {
+  const listAt = nextListChange(now);
+  let rolloverAt = null;
+  if (current) {
+    const minutes = localMinutes(current.station, now);
+    if (minutes !== null) {
+      const delta = minutesUntilNext(minutes, WINDOW_END_MINUTES);
+      rolloverAt = now.getTime() + msToNextMinute(now) + (delta - 1) * 60_000;
+    }
+  }
+  if (rolloverAt !== null && (listAt === null || rolloverAt < listAt)) return rolloverAt;
+  return listAt;
+}
+
+// rollover ends the listening session exactly when the station's local clock
+// reaches 03:00: audio stops, the player closes and the list starts fresh.
+// Saved data (favorites, hidden, failing marks) is left alone.
+function rollover() {
+  const name = current ? current.station.name : '';
+  if (current) {
+    el.audio.pause();
+    el.audio.removeAttribute('src');
+    el.audio.load();
+  }
+  currentId = null;
+  current = null;
+  showHidden = false;
+  setStatus('');
+  if (name) {
+    noticeText = `${name}: it is 3:00 AM there — starting a fresh list.`;
+    noticeUntil = Date.now() + NOTICE_MS;
+  }
+}
+
 function computeOnAir(now) {
   const candidates = [];
   for (const station of catalog.stations) {
@@ -218,6 +337,10 @@ function computeOnAir(now) {
     candidates.push({ station, minutes });
   }
   candidates.sort((a, b) => {
+    // Favorites first, so a low-click favorite is never cut by MAX_LISTED.
+    const favA = favorites.has(a.station.id) ? 1 : 0;
+    const favB = favorites.has(b.station.id) ? 1 : 0;
+    if (favA !== favB) return favB - favA;
     const clicks = (b.station.clicks || 0) - (a.station.clicks || 0);
     if (clicks !== 0) return clicks;
     if (a.minutes !== b.minutes) return a.minutes - b.minutes;
@@ -242,6 +365,11 @@ function renderPlayer() {
   el.nowName.textContent = current.station.name;
   el.nowMeta.textContent = stationMeta(current.station);
 
+  const saved = favorites.has(current.station.id);
+  el.nowFav.textContent = saved ? '★' : '☆';
+  el.nowFav.setAttribute('aria-pressed', saved ? 'true' : 'false');
+  el.nowFav.title = saved ? 'Saved as a favorite — click to remove' : 'Save as a favorite (kept in this browser only)';
+
   const flag = failingFlag(current.station.id);
   el.nowFlag.hidden = flag === null;
   if (flag) {
@@ -256,8 +384,12 @@ function renderStations() {
   el.count.textContent = visible.length ? `${visible.length} at 2 AM` : '';
   el.hiddenToggle.hidden = hidden.size === 0;
   el.hiddenToggle.textContent = showHidden ? `Hide ${hidden.size} hidden` : `Show ${hidden.size} hidden`;
+  el.favToggle.hidden = favorites.size === 0;
+  el.favToggle.textContent = favoritesOnly ? 'Show all' : `★ only (${favorites.size})`;
 
-  if (visible.length === 0 && onAir.length > 0) {
+  if (visible.length === 0 && favoritesOnly && favorites.size > 0) {
+    el.empty.textContent = 'None of your favorites is at 2 AM right now.';
+  } else if (visible.length === 0 && onAir.length > 0) {
     el.empty.textContent = 'Every station in this hour is hidden — use the button above to show them.';
   } else {
     el.empty.textContent = emptyText;
@@ -268,7 +400,9 @@ function renderStations() {
     const item = document.createElement('li');
     item.className = 'station';
     const isCurrent = entry.station.id === currentId;
+    const isFavorite = favorites.has(entry.station.id);
     if (isCurrent) item.classList.add('is-current');
+    if (isFavorite) item.classList.add('is-favorite');
 
     const time = document.createElement('span');
     time.className = 'station-time';
@@ -279,7 +413,14 @@ function renderStations() {
     body.className = 'station-body';
     const name = document.createElement('p');
     name.className = 'station-name';
-    name.textContent = entry.station.name;
+    if (isFavorite) {
+      const star = document.createElement('span');
+      star.className = 'station-star';
+      star.textContent = '★ ';
+      star.title = 'Saved as a favorite';
+      name.append(star);
+    }
+    name.append(entry.station.name);
     const meta = document.createElement('p');
     meta.className = 'station-meta';
     meta.textContent = stationMeta(entry.station);
@@ -306,6 +447,15 @@ function renderStations() {
 
     const actions = document.createElement('div');
     actions.className = 'station-actions';
+
+    const favButton = document.createElement('button');
+    favButton.type = 'button';
+    favButton.className = 'station-fav';
+    favButton.textContent = isFavorite ? '★' : '☆';
+    favButton.setAttribute('aria-pressed', isFavorite ? 'true' : 'false');
+    favButton.title = isFavorite ? 'Remove from favorites' : 'Save as a favorite (kept in this browser only)';
+    favButton.addEventListener('click', () => toggleFavorite(entry.station.id));
+    actions.append(favButton);
 
     const playButton = document.createElement('button');
     playButton.type = 'button';
@@ -347,11 +497,9 @@ function play(station) {
   if (!station) return;
   currentId = station.id;
   current = { station, minutes: localMinutes(station, new Date()) ?? 0 };
-  renderPlayer();
-  renderStations();
-
   el.audio.src = station.stream_url;
   setStatus('Connecting…');
+  tick(); // player, list and the rollover countdown all follow the new station
   const attempt = el.audio.play();
   if (attempt && typeof attempt.then === 'function') {
     attempt.catch(() => {
@@ -379,20 +527,78 @@ function updateMeta() {
     `${catalog.stations.length} stations in the catalog` +
     (skipped ? ` (${skipped} without a usable timezone)` : '') +
     `, built ${generated}.`;
+
+  const parts = [
+    `${favorites.size} favorite${favorites.size === 1 ? '' : 's'}`,
+    `${failing.size} failing`,
+    `${hidden.size} hidden`,
+  ];
+  el.storageCounts.textContent = `Stored in this browser: ${parts.join(' · ')}.`;
+}
+
+// renderBoundary drives the countdown and the rollover banner.
+function renderBoundary(now) {
+  const at = nextEventAt(now);
+  const minutes = at === null ? null : Math.max(0, Math.ceil((at - now.getTime()) / 60_000));
+
+  el.boundary.hidden = minutes === null;
+  if (minutes !== null) {
+    el.boundary.textContent = minutes <= 0 ? 'updating now' : `updates in ${minutes} min`;
+    el.boundary.classList.toggle('is-soon', minutes <= WARN_MINUTES);
+  }
+
+  if (now.getTime() < noticeUntil) {
+    el.notice.textContent = noticeText;
+    el.notice.hidden = false;
+    return;
+  }
+  if (minutes !== null && minutes <= WARN_MINUTES) {
+    el.notice.textContent =
+      minutes <= 0
+        ? 'Radio list is updating now…'
+        : `Radio list is updating in ${minutes} minute${minutes === 1 ? '' : 's'}`;
+    el.notice.hidden = false;
+    return;
+  }
+  el.notice.hidden = true;
+}
+
+// scheduleBoundary fires tick() exactly when the next change lands, so the
+// rollover does not have to wait for the 30 s tick.
+function scheduleBoundary(now = new Date()) {
+  clearTimeout(boundaryTimer);
+  const at = nextEventAt(now);
+  if (at === null) return;
+  const delay = Math.max(250, at - Date.now() + 150);
+  boundaryTimer = setTimeout(() => tick(), delay);
 }
 
 function tick() {
   if (!catalog) return;
   const now = new Date();
   onAir = computeOnAir(now);
-  visible = showHidden || hidden.size === 0 ? onAir : onAir.filter((entry) => !hidden.has(entry.station.id));
+
+  let list = onAir;
+  if (favoritesOnly && favorites.size === 0) favoritesOnly = false;
+  if (favoritesOnly) list = list.filter((entry) => favorites.has(entry.station.id));
+  if (!showHidden && hidden.size > 0) list = list.filter((entry) => !hidden.has(entry.station.id));
+  visible = list;
+
   if (current) {
     const minutes = localMinutes(current.station, now);
-    if (minutes !== null) current.minutes = minutes;
+    if (minutes === null || !inWindow(minutes)) {
+      // The station's own clock left the 02:00–03:00 hour: stop and start fresh.
+      rollover();
+    } else {
+      current.minutes = minutes;
+    }
   }
+
   renderPlayer();
   renderStations();
   updateMeta();
+  renderBoundary(now);
+  scheduleBoundary(now);
 }
 
 // scheduleRefresh follows the catalog's expires_at instead of assuming when
@@ -429,6 +635,31 @@ el.next.addEventListener('click', playNext);
 
 el.hiddenToggle.addEventListener('click', () => {
   showHidden = !showHidden;
+  tick();
+});
+
+el.favToggle.addEventListener('click', () => {
+  favoritesOnly = !favoritesOnly;
+  tick();
+});
+
+el.nowFav.addEventListener('click', () => {
+  if (current) toggleFavorite(current.station.id);
+});
+
+el.clearStorage.addEventListener('click', () => {
+  const total = favorites.size + failing.size + hidden.size;
+  if (total === 0) return;
+  const label = `${total} saved item${total === 1 ? '' : 's'}`;
+  if (!window.confirm(`Clear ${label} from this browser? This cannot be undone.`)) return;
+  favorites = new Map();
+  failing = new Map();
+  hidden = new Set();
+  saveFavorites();
+  saveFailing();
+  saveHidden();
+  showHidden = false;
+  favoritesOnly = false;
   tick();
 });
 

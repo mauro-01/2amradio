@@ -194,35 +194,56 @@ Notes:
 - `internal/site`: no CDN/absolute URLs in the page, single relative `fetch`,
   committed catalog and data files usable as they are.
 
-## Failing flags are local only
+## Rollover at 03:00
 
-There is no shared report store and no issue tracker. Everything a listener
-marks lives in `localStorage`, per browser and origin:
+The list is a live view of each station's own clock, recomputed every 30 s, and
+the app also schedules a timer for the exact next change:
 
-```json
-// localStorage["2amradio.failing"]
-{ "<stationuuid>": { "at": 1766600000000 } }
-```
+- `nextListChange(now)` walks the catalog and returns the next moment any
+  station enters 02:00 or leaves 03:00 (offsets are multiples of 15 min, so
+  changes land on :00/:15/:30/:45 of the viewer's clock).
+- `nextEventAt(now)` is that, or the moment the *playing* station reaches 03:00 —
+  whichever is sooner.
+- The list header shows `updates in N min`; in the last 5 minutes a banner reads
+  `Radio list is updating in 5 minutes`.
+- When the playing station's own clock leaves the window, `rollover()` stops the
+  audio, clears the player, resets the view state and the list starts fresh with
+  a 10 s notice (`… it is 3:00 AM there — starting a fresh list`). Saved data is
+  untouched.
+- `scheduleBoundary()` fires `tick()` on the boundary; the 30 s tick and the
+  `visibilitychange` handler are safety nets for throttled background tabs.
 
-- **Failing** stores `at = Date.now()` for the station; the row shows a red
-  `Failing — you marked this 2 h ago.` box and the button becomes **Retry**.
-- Freshness is presentation only: after 48 h (`FAILING_FRESH_MS`) the box turns
-  amber and reads `Failed 2 days ago — you can retry when you like.` with a
-  **Dismiss** link. Nothing is deleted on a timer, so a mark can never silently
-  disagree with the truth.
-- **Retry** plays the station: the `playing` event clears the mark, an `error`
-  refreshes `at` (back to red). Plain **Play** clears it too.
-- **Hide** is a separate, older list (`localStorage["2amradio.hidden"]`) that
-  takes a station off the list entirely, with a `Show N hidden` toggle.
-- Stations are never removed or reordered because of a flag; the catalog knows
-  nothing about them.
+## Local state (browser only)
+
+There is no shared report store and no issue tracker. Three keys in
+`localStorage`, all shaped `{"<stationuuid>": {"at": <epoch ms>}}`:
+
+| Key | What it does |
+|---|---|
+| `2amradio.favorites` | `☆`/`★` marker ("I liked this"); favorites sort first and can be filtered with `★ only` |
+| `2amradio.failing` | red `Failing — …` box, then amber after 48 h (`FAILING_FRESH_MS`) with a **Dismiss** link |
+| `2amradio.hidden` | removes a station from the list, with a `Show N hidden` toggle |
+
+Rules:
+
+- **Failing** stores `at = Date.now()`; freshness is presentation only, nothing
+  is deleted on a timer, so a mark can never silently disagree with the truth.
+  **Retry** plays the station: `playing` clears the mark, `error` refreshes `at`.
+- **Favorites** are a marker, not a separate list: the star reappears whenever
+  the station is back in its 2 AM hour. Favorites sort first so a low-click
+  favorite is never cut by `MAX_LISTED`.
+- Stations are never removed or reordered by the site because of a mark; the
+  catalog knows nothing about them.
+- The footer explains all of this *in the page* ("Where is my data stored?",
+  live counts, `Clear saved data`), because the data is per browser and per
+  origin: clearing site data, another browser/device, a private window or a
+  different address (`localhost` vs `127.0.0.1`) all start empty.
 
 Why local only: a shared flag needs a writable store, and the only free ones in
 a static setup are a git file plus issues (which drift, duplicate and go stale)
 or a third-party service. Neither is worth it for "this stream is not working
 for me": `localStorage` is immediate, private and survives reloads, and the
-static host never sees it. The trade-off, documented in the README: marks do
-not sync across browsers, devices or origins.
+static host never sees it.
 
 ## Portability guarantees
 
@@ -251,16 +272,19 @@ build step, no dependencies:
   `utc_offset_minutes` when the browser does not know the zone;
 - keeps only the stations whose local time is inside the 02:00–03:00 hour
   (`02:00` included, `03:00` excluded — 01:46 is too early, 03:00 is over),
-  sorted by `clicks` then by local time, and lists up to 40 of them; nothing is
-  shown when no station is in that hour;
+  favorites first, then `clicks`, then local time, listing up to 40 of them;
+  nothing is shown when no station is in that hour;
 - plays the selected `stream_url` in a single `<audio>` element, with
   "Connecting… / On air. / That stream could not be played" states, a
   "Another station" button and a re-render every 30 s so the list follows the
   clock;
-- lets a listener mark a station as **Failing** (red box, `localStorage` only),
-  retry it (a successful start clears the mark), see the mark turn amber after
-  48 h with a **Dismiss** link, or **Hide** the station entirely — with a
-  `Show N hidden` toggle; the row keeps its place in the list;
+- shows a countdown (`updates in N min`) and, in the last five minutes, the
+  banner `Radio list is updating in 5 minutes`; at 03:00 local of the playing
+  station the session rolls over (audio stops, player closes, fresh list) — see
+  *Rollover at 03:00*;
+- lets a listener star a station as a **favorite**, mark it **Failing**, retry
+  it, **Hide** it, filter to `★ only`, and clear everything from the footer's
+  "Where is my data stored?" block — all `localStorage`, see *Local state*;
 - refreshes the catalog when `expires_at` passes (and on tab focus if stale),
   never on a fixed assumption about the cron minute;
 - skips stations that carry neither `timezone` nor `utc_offset_minutes` and
@@ -298,6 +322,9 @@ catalog) and `pages: write` / `id-token: write` (to deploy); all three are
 declared in the workflow file.
 
 ## Not done yet
+
+The actionable checklist lives in `.nextsteps` (deploy stage, polish, ideas); the
+notes here are the design-level leftovers.
 
 - Shared/federated failing flags. A GitHub issue form plus a workflow that
   committed `data/station_reports.json` was implemented and then removed: the

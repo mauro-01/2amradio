@@ -15,6 +15,7 @@ assets/ + index.html     the site (vanilla HTML/CSS/JS + <audio>)
 data/catalog.json        generated catalog (do not edit by hand)
 data/location_overrides.json  learned/manual station timezones
 docs/architecture.md     design, catalog schema, filter rules, CLI reference
+.nextsteps               what is planned next (deploy checklist, polish, ideas)
 ```
 
 ## Run it locally
@@ -77,27 +78,40 @@ these break:
 - `data/location_overrides.json` ships with the repo, so what we learned about
   station locations travels with it.
 
-## Flagging a failing station (stored in your browser)
+## The 2 AM hour rolls over
+
+Each station is listed only while its *own* clock is between 02:00 and 03:00.
+The list header shows `updates in N min`, and in the last five minutes a banner
+says `Radio list is updating in 5 minutes`. When the station you are listening
+to reaches 03:00 there, playback stops and the page starts fresh with the new
+2 AM list (saved data is untouched). Stations that pass 03:00 while you are
+listening to something else simply drop off the list.
+
+## Favorites, failing marks, hidden stations (stored in your browser)
 
 There is no server and no issue tracker involved: everything below lives in
 `localStorage`, per **browser and origin** (scheme + host + port). Nothing is
-sent anywhere, and the static host never sees it.
+sent anywhere, and the static host never sees it. The footer's *"Where is my
+data stored?"* block says the same in the page, and offers a "Clear saved data"
+button.
 
+- **★ favorite** marks a station as "I liked this" — `☆`/`★` on each row and in
+  the player. Favorites are listed first and can be filtered with `★ only`;
+  the star reappears whenever the station comes back into its 2 AM hour.
 - **Failing** marks a station as failing right now. The row gets a red
   `Failing — you marked this 2 h ago.` box and the button becomes **Retry**.
 - After 48 h the box turns amber: `Failed 2 days ago — you can retry when you
   like.` with a **Dismiss** link. The mark is never dropped automatically.
-- **Retry** (or **Play**) clears the mark as soon as the stream actually
+- **Retry** (or **Play**) clears a failing mark as soon as the stream actually
   starts; if it fails again the timestamp is refreshed and it goes back to red.
 - **Hide** removes a station from *your* list entirely, with a `Show N hidden`
   toggle.
-- Stations are never removed or reordered because of a flag.
+- Stations are never removed or reordered by the site because of a mark.
 
-What this means in practice: flags do **not** sync between devices or browsers,
-a private window starts empty, and "Clear site data" wipes them. When
-self-hosting, keep one origin: `http://localhost:8080` and
-`http://127.0.0.1:8080` (or another `-addr` port) are different origins and do
-not share flags.
+What this means in practice: none of it syncs between devices or browsers, a
+private window starts empty, and "Clear site data" wipes it. When self-hosting,
+keep one origin: `http://localhost:8080` and `http://127.0.0.1:8080` (or another
+`-addr` port) are different origins and do not share saved data.
 
 ## How a station gets its timezone
 

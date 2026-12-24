@@ -83,6 +83,35 @@ a {
   font-size: 1.25rem;
   font-weight: 600;
   overflow-wrap: anywhere;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.now-fav,
+.station-fav {
+  background: transparent;
+  color: var(--muted);
+  border: none;
+  padding: 0.1rem 0.25rem;
+  font: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.now-fav[aria-pressed='true'],
+.station-fav[aria-pressed='true'] {
+  color: #ffd479;
+}
+
+.now-fav:hover,
+.station-fav:hover {
+  color: #ffd479;
+}
+
+.station-star {
+  color: #ffd479;
 }
 
 .now-meta {
@@ -132,6 +161,9 @@ audio {
 .next:focus-visible,
 .station-play:focus-visible,
 .station-failing:focus-visible,
+.station-fav:focus-visible,
+.now-fav:focus-visible,
+.storage-clear:focus-visible,
 .station-hide:focus-visible,
 .flag-dismiss:focus-visible,
 .hidden-toggle:focus-visible {
@@ -172,6 +204,69 @@ audio {
   color: #ffd9d9;
 }
 
+/* rollover notice + countdown */
+
+.boundary {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.boundary.is-soon {
+  color: #f0d79a;
+}
+
+.notice {
+  margin: 0.6rem 0 0;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  background: rgba(214, 158, 46, 0.14);
+  border: 1px solid rgba(240, 200, 110, 0.5);
+  color: #f0d79a;
+  font-size: 0.85rem;
+}
+
+/* favorites */
+
+.station.is-favorite {
+  background: rgba(255, 212, 121, 0.06);
+}
+
+/* storage explanation in the footer */
+
+.storage {
+  margin-top: 0.6rem;
+  border-top: 1px dashed var(--line);
+  padding-top: 0.5rem;
+}
+
+.storage summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.storage p {
+  margin: 0.5rem 0 0;
+}
+
+.storage-clear {
+  margin-top: 0.6rem;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.3rem 0.75rem;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.storage-clear:hover {
+  color: var(--text);
+  border-color: #ff9b9b;
+}
+
 /* list */
 
 .list-head {
@@ -194,6 +289,8 @@ audio {
 
 .list-head-right {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: baseline;
   gap: 0.6rem;
 }
