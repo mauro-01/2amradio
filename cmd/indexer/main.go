@@ -25,6 +25,11 @@ import (
 // geocodeUserAgent carries contact details, as Nominatim's usage policy asks.
 const geocodeUserAgent = "2amradio/0.1 (+https://github.com/mauro-01/2amradio)"
 
+// defaultReportURL points at this repository's issue form. A fork or a
+// self-hosted instance passes -report-url with its own repository, or an empty
+// value to hide the report link entirely.
+const defaultReportURL = "https://github.com/mauro-01/2amradio/issues/new?template=station-report.yml"
+
 func main() {
 	if err := run(os.Args[1:], os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "indexer:", err)
@@ -38,6 +43,8 @@ func run(args []string, stderr io.Writer) error {
 
 	out := fs.String("out", "data/catalog.json", "path of the catalog to write")
 	overridesPath := fs.String("overrides", "data/location_overrides.json", "path of the persisted location overrides")
+	reportsPath := fs.String("reports", "data/station_reports.json", "path of the station problem reports")
+	reportURL := fs.String("report-url", defaultReportURL, "base URL for the station problem report link (empty disables reporting)")
 	limit := fs.Int("limit", 2000, "maximum number of stations to fetch")
 	pageSize := fs.Int("pagesize", 500, "stations requested per API page")
 	ttl := fs.Duration("ttl", catalog.DefaultTTL, "how long the catalog stays fresh")
@@ -65,6 +72,12 @@ func run(args []string, stderr io.Writer) error {
 		return fmt.Errorf("load overrides: %w", err)
 	}
 	logf("loaded %d location overrides from %s", overrides.Len(), *overridesPath)
+
+	reports, err := catalog.LoadReports(*reportsPath)
+	if err != nil {
+		return fmt.Errorf("load station reports: %w", err)
+	}
+	logf("loaded %d station reports from %s", reports.Len(), *reportsPath)
 
 	bases := mirrorList(ctx, *api, *discover, logf)
 	client := radiobrowser.New(radiobrowser.Options{
@@ -101,6 +114,8 @@ func run(args []string, stderr io.Writer) error {
 		API:       usedBase,
 		UserAgent: radiobrowser.DefaultUserAgent,
 		Overrides: overrides,
+		Reports:   reports,
+		ReportURL: strings.TrimSpace(*reportURL),
 	})
 
 	data, err := catalog.Marshal(cat)
@@ -274,6 +289,9 @@ func printSummary(w io.Writer, out string, cat catalog.Catalog, stats catalog.St
 	fmt.Fprintf(w, "  fetched %d, kept %d, dropped %d (%s)\n", stats.Fetched, stats.Kept, dropped, formatCounts(stats.Dropped))
 	fmt.Fprintf(w, "  timezone sources: %s\n", formatCounts(stats.Sources))
 	fmt.Fprintf(w, "  unresolved: %d station(s) have no timezone yet\n", stats.Unresolved)
+	if stats.Flagged > 0 {
+		fmt.Fprintf(w, "  flagged: %d station(s) carry a streaming-problem warning (confirmed=%d)\n", stats.Flagged, stats.Confirmed)
+	}
 }
 
 func printUnresolved(w io.Writer, cat catalog.Catalog, max int) {

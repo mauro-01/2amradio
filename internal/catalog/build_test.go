@@ -225,6 +225,88 @@ func TestMarshalKeepsHTMLReadable(t *testing.T) {
 	}
 }
 
+func TestBuildKeepsFlaggedStationsAndPublishesTheWarning(t *testing.T) {
+	raw := buildFixture() // uuid-new-york (100 clicks), uuid-unknown (50), uuid-bavaria (5)
+
+	reports := NewReports()
+	reports.Set("uuid-new-york", StationReport{
+		Problems:       []string{ProblemSilent},
+		Reports:        2,
+		Status:         StatusReported,
+		URL:            "https://example.test/stream",
+		LastReportedAt: "2026-12-25T03:00:00Z",
+		LastProbe:      ProbeSummary{Result: "ok"},
+	})
+	reports.Set("uuid-bavaria", StationReport{
+		Problems:  []string{ProblemNoAudio},
+		Reports:   1,
+		Status:    StatusConfirmedBroken,
+		URL:       "https://example.test/bavaria",
+		LastProbe: ProbeSummary{Result: "dead"},
+	})
+
+	cat, stats := Build(raw, BuildOptions{Now: testNow, TTL: 12 * time.Hour, Reports: reports})
+
+	if cat.Count != 3 {
+		t.Fatalf("Count = %d, want 3: reports must never drop a station", cat.Count)
+	}
+	if stats.Flagged != 2 || stats.Confirmed != 1 {
+		t.Errorf("stats flagged=%d confirmed=%d, want 2 and 1", stats.Flagged, stats.Confirmed)
+	}
+
+	byID := map[string]Station{}
+	for _, s := range cat.Stations {
+		byID[s.ID] = s
+	}
+
+	newYork := byID["uuid-new-york"]
+	if newYork.Report == nil {
+		t.Fatal("uuid-new-york has no report flag")
+	}
+	if newYork.Report.Confirmed {
+		t.Error("uuid-new-york flag should not be confirmed")
+	}
+	if newYork.Report.Reports != 2 || len(newYork.Report.Problems) != 1 || newYork.Report.Problems[0] != ProblemSilent {
+		t.Errorf("flag = %+v", *newYork.Report)
+	}
+
+	bavaria := byID["uuid-bavaria"]
+	if bavaria.Report == nil || !bavaria.Report.Confirmed {
+		t.Errorf("bavaria flag = %+v, want confirmed", bavaria.Report)
+	}
+	if bavaria.Report.Probe != "dead" {
+		t.Errorf("bavaria probe = %q, want dead", bavaria.Report.Probe)
+	}
+
+	if byID["uuid-unknown"].Report != nil {
+		t.Errorf("uuid-unknown should have no flag, got %+v", *byID["uuid-unknown"].Report)
+	}
+
+	// Sorting is unchanged: reports never reorder or hide anything.
+	if cat.Stations[0].ID != "uuid-new-york" {
+		t.Errorf("first station = %q, want uuid-new-york (clicks order untouched)", cat.Stations[0].ID)
+	}
+}
+
+func TestBuildPublishesReportURL(t *testing.T) {
+	cat, _ := Build(buildFixture(), BuildOptions{Now: testNow, ReportURL: "https://example.test/issues/new"})
+	if cat.ReportURL != "https://example.test/issues/new" {
+		t.Errorf("ReportURL = %q", cat.ReportURL)
+	}
+
+	without, _ := Build(buildFixture(), BuildOptions{Now: testNow})
+	if without.ReportURL != "" {
+		t.Errorf("ReportURL = %q, want empty when reporting is disabled", without.ReportURL)
+	}
+	data, err := Marshal(without)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if strings.Contains(string(data), "report_url") {
+		t.Error("report_url should be omitted when empty")
+	}
+}
+
 func TestBuildLimitsTagsAndLanguages(t *testing.T) {
 	s := healthyStation()
 	s.UUID = "uuid-tags"

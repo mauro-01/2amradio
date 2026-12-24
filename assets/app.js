@@ -13,26 +13,34 @@ const MAX_LISTED = 40;
 const TICK_MS = 30_000;
 const MIN_REFRESH_MS = 60_000;
 const RETRY_MS = 60_000;
+const HIDDEN_KEY = '2amradio.hidden';
+const PROBLEM_LABELS = { no_audio: 'no audio', silent: 'silent', other: 'other' };
 
 const el = {
   player: document.getElementById('player'),
   nowTime: document.getElementById('now-time'),
   nowName: document.getElementById('now-name'),
   nowMeta: document.getElementById('now-meta'),
+  nowFlag: document.getElementById('now-flag'),
   audio: document.getElementById('audio'),
   status: document.getElementById('status'),
   next: document.getElementById('next'),
   list: document.getElementById('stations'),
   count: document.getElementById('count'),
+  hiddenToggle: document.getElementById('hidden-toggle'),
   empty: document.getElementById('empty'),
   meta: document.getElementById('catalog-meta'),
 };
 
 let catalog = null;
-let onAir = [];
+let onAir = []; // every station in its 02:00–03:00 hour
+let visible = []; // onAir minus the stations hidden in this browser
 let currentId = null;
 let current = null; // { station, minutes }
 let refreshTimer = null;
+let hidden = loadHidden(); // station ids hidden in this browser only
+let showHidden = false;
+const emptyText = el.empty.textContent;
 
 // One formatter per timezone; there are only a couple of hundred of them.
 const formatters = new Map();
@@ -97,6 +105,62 @@ function stationMeta(station) {
   return bits.join(' — ');
 }
 
+// The stations a listener hid are stored in this browser only: no account, no
+// request, nothing shared. The shared signal is the report link below.
+function loadHidden() {
+  try {
+    const raw = localStorage.getItem(HIDDEN_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list : []);
+  } catch (err) {
+    return new Set();
+  }
+}
+
+function saveHidden() {
+  try {
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden]));
+  } catch (err) {
+    // Private mode or a full quota: hiding simply does not persist.
+  }
+}
+
+function toggleHidden(id) {
+  if (hidden.has(id)) hidden.delete(id);
+  else hidden.add(id);
+  saveHidden();
+  tick();
+}
+
+// reportSummary renders the catalog's "report" block as the warning shown on
+// the row and in the player. Stations are never hidden because of a report.
+function reportSummary(report) {
+  if (!report) return '';
+  if (report.confirmed) {
+    const probe = report.probe ? ` (${report.probe})` : '';
+    return `Streaming problems — the stream check failed${probe}.`;
+  }
+  const count = report.reports || 1;
+  const problems = (report.problems || []).map((p) => PROBLEM_LABELS[p] || p).join(', ');
+  const listeners = count === 1 ? 'listener' : 'listeners';
+  return `Streaming problems — reported by ${count} ${listeners}${problems ? `: ${problems}` : ''}.`;
+}
+
+// reportLink builds the pre-filled issue form URL for a station, or '' when
+// reporting is disabled (a self-hosted instance without a report_url).
+function reportLink(station) {
+  if (!catalog || !catalog.report_url) return '';
+  try {
+    const url = new URL(catalog.report_url);
+    url.searchParams.set('station-id', station.id);
+    if (station.name) url.searchParams.set('station-name', station.name);
+    if (station.stream_url) url.searchParams.set('stream-url', station.stream_url);
+    return url.toString();
+  } catch (err) {
+    return '';
+  }
+}
+
 function computeOnAir(now) {
   const candidates = [];
   for (const station of catalog.stations) {
@@ -129,14 +193,27 @@ function renderPlayer() {
   el.nowTime.textContent = formatClock(current.minutes);
   el.nowName.textContent = current.station.name;
   el.nowMeta.textContent = stationMeta(current.station);
+
+  const warning = reportSummary(current.station.report);
+  el.nowFlag.hidden = warning === '';
+  el.nowFlag.textContent = warning;
 }
 
 function renderStations() {
   el.list.replaceChildren();
-  el.count.textContent = onAir.length ? `${onAir.length} at 2 AM` : '';
-  el.empty.hidden = onAir.length > 0;
 
-  for (const entry of onAir) {
+  el.count.textContent = visible.length ? `${visible.length} at 2 AM` : '';
+  el.hiddenToggle.hidden = hidden.size === 0;
+  el.hiddenToggle.textContent = showHidden ? `Hide ${hidden.size} hidden` : `Show ${hidden.size} hidden`;
+
+  if (visible.length === 0 && onAir.length > 0) {
+    el.empty.textContent = 'Every station in this hour is hidden — use the button above to show them.';
+  } else {
+    el.empty.textContent = emptyText;
+  }
+  el.empty.hidden = visible.length > 0;
+
+  for (const entry of visible) {
     const item = document.createElement('li');
     item.className = 'station';
     const isCurrent = entry.station.id === currentId;
@@ -157,13 +234,47 @@ function renderStations() {
     meta.textContent = stationMeta(entry.station);
     body.append(name, meta);
 
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'station-play';
-    button.textContent = isCurrent ? 'Playing' : 'Play';
-    button.addEventListener('click', () => play(entry.station));
+    // A reported station is flagged, never removed or reordered.
+    const warning = reportSummary(entry.station.report);
+    if (warning) {
+      item.classList.add('is-flagged');
+      const flag = document.createElement('p');
+      flag.className = 'flag';
+      flag.textContent = warning;
+      body.append(flag);
+    }
 
-    item.append(time, body, button);
+    const actions = document.createElement('div');
+    actions.className = 'station-actions';
+
+    const playButton = document.createElement('button');
+    playButton.type = 'button';
+    playButton.className = 'station-play';
+    playButton.textContent = isCurrent ? 'Playing' : 'Play';
+    playButton.addEventListener('click', () => play(entry.station));
+    actions.append(playButton);
+
+    const href = reportLink(entry.station);
+    if (href) {
+      const report = document.createElement('a');
+      report.className = 'station-report';
+      report.href = href;
+      report.target = '_blank';
+      report.rel = 'noopener noreferrer';
+      report.textContent = 'Report';
+      report.title = 'Report a problem with this station';
+      actions.append(report);
+    }
+
+    const hideButton = document.createElement('button');
+    hideButton.type = 'button';
+    hideButton.className = 'station-hide';
+    hideButton.textContent = hidden.has(entry.station.id) ? 'Unhide' : 'Hide';
+    hideButton.title = 'Hide in this browser only';
+    hideButton.addEventListener('click', () => toggleHidden(entry.station.id));
+    actions.append(hideButton);
+
+    item.append(time, body, actions);
     el.list.append(item);
   }
 }
@@ -186,9 +297,9 @@ function play(station) {
 }
 
 function playNext() {
-  if (!onAir.length) return;
-  const index = onAir.findIndex((entry) => entry.station.id === currentId);
-  const nextEntry = onAir[(index + 1) % onAir.length];
+  if (!visible.length) return;
+  const index = visible.findIndex((entry) => entry.station.id === currentId);
+  const nextEntry = visible[(index + 1) % visible.length];
   play(nextEntry.station);
 }
 
@@ -210,6 +321,7 @@ function tick() {
   if (!catalog) return;
   const now = new Date();
   onAir = computeOnAir(now);
+  visible = showHidden || hidden.size === 0 ? onAir : onAir.filter((entry) => !hidden.has(entry.station.id));
   if (current) {
     const minutes = localMinutes(current.station, now);
     if (minutes !== null) current.minutes = minutes;
@@ -250,6 +362,11 @@ async function loadCatalog() {
 }
 
 el.next.addEventListener('click', playNext);
+
+el.hiddenToggle.addEventListener('click', () => {
+  showHidden = !showHidden;
+  tick();
+});
 
 el.audio.addEventListener('playing', () => setStatus('On air.', 'ok'));
 el.audio.addEventListener('waiting', () => setStatus('Buffering…'));

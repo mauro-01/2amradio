@@ -10,10 +10,12 @@ no server — and no toolchain beyond Go.
 ```
 cmd/indexer              CLI that builds data/catalog.json
 cmd/preview              tiny static server for local development
-internal/                API client, filtering, timezone resolution, output
+cmd/reports              records station-problem reports (used by a workflow)
+internal/                API client, filtering, timezone resolution, probe, output
 assets/ + index.html     the site (vanilla HTML/CSS/JS + <audio>)
 data/catalog.json        generated catalog (do not edit by hand)
 data/location_overrides.json  learned/manual station timezones
+data/station_reports.json     listener reports -> "Streaming problems" flags
 docs/architecture.md     design, catalog schema, filter rules, CLI reference
 ```
 
@@ -52,6 +54,50 @@ GitHub Pages.
 
 One manual step, once per repository: **Settings → Pages → Source → GitHub
 Actions**. Nothing else is needed; the workflow declares the permissions it uses.
+
+## Self-hosting & permanence
+
+The GitHub Pages deployment is a convenience, never a dependency. Three ways to
+run 2amradio, in increasing order of effort:
+
+| Want | Copy / run | Needs |
+|---|---|---|
+| **Look at it, statically** | `index.html`, `assets/`, `data/catalog.json` → any static host (nginx, Caddy, Netlify, S3, a USB stick) | nothing, no build |
+| **Look at it locally** | `go run ./cmd/preview` in the repo | Go |
+| **Refresh the data** | `go run ./cmd/indexer` | Go + network (Radio Browser API; `-api` picks mirrors) |
+
+Guaranteed by `internal/site/site_test.go`, which fails `go test ./...` if any of
+these break:
+
+- no CDN, fonts, analytics, cookies or third-party scripts — the page is one
+  HTML file, one CSS file, one JS module;
+- the only network calls at runtime are `data/catalog.json` (relative) and the
+  audio stream itself;
+- no reference to `github.com` / `github.io` in the frontend: the report link
+  comes from the catalog's `report_url`, so a fork points at itself (or runs
+  `-report-url ""` to switch reporting off);
+- a committed `data/catalog.json` with stations, so a fresh clone works before
+  you ever run the indexer;
+- `data/location_overrides.json` and `data/station_reports.json` ship with the
+  repo, so what we learned about stations travels with it.
+
+## Reporting a broken station
+
+Stations are **never removed** because of a report; they get a red
+"Streaming problems" flag instead.
+
+- **Hide** (per browser, `localStorage`) removes a station from *your* list
+  immediately — no account, no request.
+- **Report** opens a pre-filled GitHub issue (`.github/ISSUE_TEMPLATE/station-report.yml`).
+  `.github/workflows/station-report.yml` probes the stream, records the result in
+  `data/station_reports.json`, comments on the issue and closes it. Location
+  reports stay open for a manual `data/location_overrides.json` entry.
+- Fix a station upstream and the flag goes away: entries are cleared by
+  `go run ./cmd/reports -reprobe -older-than 168h`, or automatically when the
+  station's `stream_url` changes.
+
+No GitHub? Reports are plain JSON — edit `data/station_reports.json` by hand and
+the next catalog build picks it up.
 
 ## How a station gets its timezone
 

@@ -25,6 +25,7 @@
           <p class="now-time" id="now-time">--:--</p>
           <h2 class="now-name" id="now-name"></h2>
           <p class="now-meta" id="now-meta"></p>
+          <p class="flag" id="now-flag" hidden></p>
         </div>
         <audio id="audio" controls preload="none"></audio>
         <p class="status" id="status"></p>
@@ -34,7 +35,10 @@
       <section class="list">
         <div class="list-head">
           <h2>On air now</h2>
-          <span class="count" id="count"></span>
+          <div class="list-head-right">
+            <span class="count" id="count"></span>
+            <button class="hidden-toggle" id="hidden-toggle" type="button" hidden></button>
+          </div>
         </div>
         <ul class="stations" id="stations"></ul>
         <p class="empty" id="empty" hidden>

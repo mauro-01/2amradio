@@ -48,7 +48,9 @@ jobs:
           go test ./...
 
       - name: Build catalog
-        run: go run ./cmd/indexer -limit 2000 -v
+        env:
+          REPORT_URL: https://github.com/${{ github.repository }}/issues/new?template=station-report.yml
+        run: go run ./cmd/indexer -limit 2000 -report-url "$REPORT_URL" -v
 
       # Commit only when the stations themselves changed: generated_at,
       # expires_at and the mirror name always move, so they are excluded from

@@ -44,16 +44,23 @@ type Station struct {
 	Codec            string   `json:"codec,omitempty"`
 	BitrateKbps      int      `json:"bitrate_kbps,omitempty"`
 	Clicks           int      `json:"clicks"`
+	// Report is set when listeners have complained about this station. It is
+	// a warning only: the station stays in the catalog.
+	Report *ReportFlag `json:"report,omitempty"`
 }
 
 // Catalog is the document written to data/catalog.json.
 type Catalog struct {
-	SchemaVersion int       `json:"schema_version"`
-	GeneratedAt   string    `json:"generated_at"`
-	ExpiresAt     string    `json:"expires_at"`
-	Source        Source    `json:"source"`
-	Count         int       `json:"count"`
-	Stations      []Station `json:"stations"`
+	SchemaVersion int    `json:"schema_version"`
+	GeneratedAt   string `json:"generated_at"`
+	ExpiresAt     string `json:"expires_at"`
+	Source        Source `json:"source"`
+	// ReportURL is the base URL for reporting a problem with a station, or ""
+	// when reporting is disabled. The frontend appends the station fields as
+	// query parameters.
+	ReportURL string    `json:"report_url,omitempty"`
+	Count     int       `json:"count"`
+	Stations  []Station `json:"stations"`
 }
 
 // Source records where the catalog came from.
@@ -67,6 +74,8 @@ type Stats struct {
 	Fetched    int
 	Kept       int
 	Unresolved int
+	Flagged    int
+	Confirmed  int
 	Dropped    map[string]int
 	Sources    map[string]int
 }
@@ -78,6 +87,8 @@ type BuildOptions struct {
 	API       string
 	UserAgent string
 	Overrides *Overrides
+	Reports   *Reports
+	ReportURL string
 }
 
 // Build filters the raw stations and assembles the catalog document.
@@ -126,6 +137,14 @@ func Build(raw []radiobrowser.Station, opts BuildOptions) (Catalog, Stats) {
 			Clicks:          s.Clicks,
 		}
 
+		if flag, ok := opts.Reports.Flag(s.UUID, s.URLResolved); ok {
+			stats.Flagged++
+			if flag.Confirmed {
+				stats.Confirmed++
+			}
+			st.Report = &flag
+		}
+
 		if st.Latitude == nil || st.Longitude == nil {
 			if o, ok := opts.Overrides.Lookup(s.UUID); ok && o.Latitude != nil && o.Longitude != nil {
 				st.Latitude, st.Longitude = o.Latitude, o.Longitude
@@ -167,6 +186,7 @@ func Build(raw []radiobrowser.Station, opts BuildOptions) (Catalog, Stats) {
 		GeneratedAt:   now.Format(time.RFC3339),
 		ExpiresAt:     now.Add(ttl).Format(time.RFC3339),
 		Source:        Source{API: opts.API, UserAgent: opts.UserAgent},
+		ReportURL:     opts.ReportURL,
 		Count:         len(stations),
 		Stations:      stations,
 	}
