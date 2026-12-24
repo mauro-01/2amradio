@@ -32,6 +32,9 @@ const FAVORITES_KEY = '2amradio.favorites';
 // The chosen language and the autoplay setting are the same kind of preference:
 // one small JSON object in this browser, never on a server.
 const LANGUAGE_KEY = '2amradio.lang';
+// Opt-in only: nothing plays until the listener ticks Autoplay, and unticking
+// it means no autoplay on any later visit.
+const AUTOPLAY_KEY = '2amradio.autoplay';
 // A station you marked as failing stays red for this long, then turns amber and
 // suggests a retry. It is never forgotten on its own.
 const FAILING_FRESH_MS = 48 * 60 * 60 * 1000;
@@ -62,6 +65,9 @@ const el = {
   clearStorage: document.getElementById('clear-storage'),
   lang: document.getElementById('lang'),
   credit: document.getElementById('credit'),
+  autoplay: document.getElementById('autoplay'),
+  autoplayCta: document.getElementById('autoplay-cta'),
+  autoplayStart: document.getElementById('autoplay-start'),
 };
 
 let catalog = null;
@@ -78,6 +84,9 @@ let showHidden = false;
 let favoritesOnly = false;
 let noticeText = '';
 let noticeUntil = 0;
+let autoplayEnabled = loadAutoplay(); // off until the listener ticks the box
+let autoplayBlocked = false; // this page load needs a click before sound is allowed
+let lastAutoId = null; // do not repeat the same random pick twice in a row
 
 // One formatter per timezone; there are only a couple of hundred of them.
 const formatters = new Map();
@@ -512,6 +521,56 @@ function renderStations() {
   }
 }
 
+// loadAutoplay reads the opt-in flag; anything unreadable means "off".
+function loadAutoplay() {
+  try {
+    const raw = localStorage.getItem(AUTOPLAY_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    return Boolean(data && data.enabled);
+  } catch (err) {
+    return false;
+  }
+}
+
+function saveAutoplay() {
+  try {
+    localStorage.setItem(
+      AUTOPLAY_KEY,
+      JSON.stringify({ enabled: autoplayEnabled, at: Date.now() }),
+    );
+  } catch (err) {
+    // Private mode or a full quota: the setting simply does not persist.
+  }
+}
+
+// pickRandomStation chooses from what is on screen right now, skipping stations
+// the listener marked as failing (unless that is all there is) and avoiding an
+// immediate repeat of the previous pick.
+function pickRandomStation() {
+  const fresh = visible.filter((entry) => !failing.has(entry.station.id));
+  const pool = fresh.length ? fresh : visible;
+  const notLast = pool.filter((entry) => entry.station.id !== lastAutoId);
+  const choices = notLast.length ? notLast : pool;
+  if (!choices.length) return null;
+  return choices[Math.floor(Math.random() * choices.length)].station;
+}
+
+function setAutoplayBlocked(blocked) {
+  autoplayBlocked = blocked;
+  el.autoplayCta.hidden = !blocked;
+}
+
+// maybeAutoplay is the whole autoplay rule: only when the listener opted in,
+// and only while nothing is playing. Browsers refuse sound without a gesture,
+// so the attempt may end in the "press start" card instead of audio.
+function maybeAutoplay() {
+  if (!autoplayEnabled || current || autoplayBlocked || !visible.length) return;
+  const station = pickRandomStation();
+  if (!station) return;
+  lastAutoId = station.id;
+  play(station);
+}
+
 function play(station) {
   if (!station) return;
   currentId = station.id;
@@ -523,6 +582,12 @@ function play(station) {
   if (attempt && typeof attempt.then === 'function') {
     attempt.catch((err) => {
       if (err && err.name === 'AbortError') return; // superseded by a newer play()
+      if (err && err.name === 'NotAllowedError') {
+        // The browser wants a gesture first: offer the card with Start.
+        setStatus('');
+        setAutoplayBlocked(true);
+        return;
+      }
       setStatus(t('status_error'), 'error');
     });
   }
@@ -615,6 +680,10 @@ function tick() {
       current.minutes = minutes;
     }
   }
+
+  // Opted-in listeners get a random station on arrival and again whenever the
+  // list rolls over; with the box unticked this does nothing at all.
+  maybeAutoplay();
 
   renderPlayer();
   renderStations();
@@ -715,6 +784,29 @@ el.lang.addEventListener('change', () => {
   tick();
 });
 
+// --- autoplay -------------------------------------------------------------
+
+el.autoplay.addEventListener('change', () => {
+  autoplayEnabled = el.autoplay.checked;
+  saveAutoplay();
+  setAutoplayBlocked(false);
+  if (!autoplayEnabled) return; // unticked: never autoplay, here or later
+  // Ticking the box is itself a gesture, so this pick starts straight away.
+  maybeAutoplay();
+});
+
+el.autoplayStart.addEventListener('click', () => {
+  if (current) {
+    play(current.station); // retry the station that was blocked
+    return;
+  }
+  const station = pickRandomStation();
+  if (station) {
+    lastAutoId = station.id;
+    play(station);
+  }
+});
+
 el.next.addEventListener('click', playNext);
 
 el.hiddenToggle.addEventListener('click', () => {
@@ -748,6 +840,7 @@ el.clearStorage.addEventListener('click', () => {
 
 el.audio.addEventListener('playing', () => {
   setStatus(t('status_on_air'), 'ok');
+  setAutoplayBlocked(false); // sound is flowing, the start card can go
   // A stream that starts playing clears a local failing mark: the retry worked.
   if (current && failing.has(current.station.id)) {
     clearFailing(current.station.id);
@@ -777,6 +870,7 @@ document.addEventListener('visibilitychange', () => {
 setLanguage(loadLanguage());
 buildLanguageSelect();
 applyLanguage();
+el.autoplay.checked = autoplayEnabled;
 
 loadCatalog();
 

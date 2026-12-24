@@ -11,7 +11,7 @@ no server — and no toolchain beyond Go.
 cmd/indexer              CLI that builds data/catalog.json
 cmd/preview              tiny static server for local development
 internal/                API client, filtering, timezone resolution, output
-assets/ + index.html     the site (vanilla HTML/CSS/JS + <audio>)
+index.html + assets/     the site: page, styles, app.js, i18n.js, badge logo, favicon
 data/catalog.json        generated catalog (do not edit by hand)
 data/location_overrides.json  learned/manual station timezones
 docs/architecture.md     design, catalog schema, filter rules, CLI reference
@@ -119,6 +119,33 @@ to reaches 03:00 there, playback stops and the page starts fresh with the new
 2 AM list (saved data is untouched). Stations that pass 03:00 while you are
 listening to something else simply drop off the list.
 
+## Languages
+
+Nine of them — English, Español, Português, Français, Deutsch, Italiano, 한국어,
+日本語, Русский — picked from the flag menu in the header. The page starts in the
+browser's own language (`navigator.languages`, matched on the primary subtag,
+English if nothing fits) and remembers an explicit choice in this browser.
+
+All the text lives in `assets/i18n.js` as one strict-JSON table plus a tiny
+`t()` helper; station names, countries and tags come from the API and stay as
+they are. `<html lang>` follows the choice, so screen readers get the right one.
+Because the table is plain JSON, `go test ./...` checks that every language
+defines exactly the keys of `en`, that nothing is blank, that every key used by
+the page exists and that no unused key is left behind.
+
+## Autoplay (opt-in, off by default)
+
+Nothing plays until you tick **Autoplay** in the header. Once ticked, the page
+picks a random station from the list when you arrive and again when the list
+rolls over at 03:00; untick it and it never plays on its own again. The choice
+is remembered in this browser.
+
+Browsers refuse to make sound without a user gesture, so a fresh page load can
+be blocked even when autoplay is on: the page then shows a card — *"Your browser
+blocked the sound — press start to listen."* — and that button is the gesture
+that starts it. Ticking the box itself counts as a gesture, so the first pick
+plays immediately.
+
 ## Favorites, failing marks, hidden stations (stored in your browser)
 
 There is no server and no issue tracker involved: everything below lives in
@@ -139,6 +166,10 @@ button.
 - **Hide** removes a station from *your* list entirely, with a `Show N hidden`
   toggle.
 - Stations are never removed or reordered by the site because of a mark.
+
+Your **language** and **autoplay** setting live the same way (`2amradio.lang`,
+`2amradio.autoplay`); the footer's *Clear saved data* button clears the three
+station lists above and leaves those two preferences alone.
 
 What this means in practice: none of it syncs between devices or browsers, a
 private window starts empty, and "Clear site data" wipes it. When self-hosting,

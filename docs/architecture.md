@@ -16,7 +16,9 @@ internal/catalog              filtering, normalization, timezone/geo resolution,
 internal/geocode              optional Nominatim lookup for unknown stations
 internal/site                 guard tests for the self-hosting promise
 index.html                     the page (no build step)
-assets/app.js, styles.css      catalog loading, 2–3 AM selection, local flags, <audio>
+assets/app.js, styles.css      catalog loading, 2–3 AM selection, local flags, autoplay, <audio>
+assets/i18n.js                 nine-language table (strict JSON) + t()/translateDocument()
+assets/logo.png, favicon.png   the badge (192 px, transparent) and the 64 px favicon
 data/catalog.json              generated, published artifact (not hand-edited)
 data/location_overrides.json   persisted timezone facts (hand-edited + learned)
 .github/workflows/catalog.yml  test → rebuild → commit when changed → deploy Pages
@@ -194,7 +196,9 @@ Notes:
 - catalog envelope, ordering, determinism and HTML-safe JSON,
 - overrides load/save round-trips and atomic writes,
 - `internal/site`: no CDN/absolute URLs in the page, single relative `fetch`,
-  committed catalog and data files usable as they are.
+  committed catalog and data files usable as they are, the logo and favicon are
+  local PNGs under 200 KB, every language defines exactly the keys of `en`, and
+  every key the page uses exists (and no unused key is left behind).
 
 ## Rollover at 03:00
 
@@ -211,20 +215,24 @@ the app also schedules a timer for the exact next change:
 - When the playing station's own clock leaves the window, `rollover()` stops the
   audio, clears the player, resets the view state and the list starts fresh with
   a 10 s notice (`… it is 3:00 AM there — starting a fresh list`). Saved data is
-  untouched.
+  untouched. With autoplay ticked, the fresh list is followed by a new random
+  station straight away; with it unticked the page stays silent.
 - `scheduleBoundary()` fires `tick()` on the boundary; the 30 s tick and the
   `visibilitychange` handler are safety nets for throttled background tabs.
 
 ## Local state (browser only)
 
-There is no shared report store and no issue tracker. Three keys in
-`localStorage`, all shaped `{"<stationuuid>": {"at": <epoch ms>}}`:
+There is no shared report store and no issue tracker. Three keys hold station
+marks, all shaped `{"<stationuuid>": {"at": <epoch ms>}}`, and two hold
+preferences, shaped `{"code"|"enabled", "at": <epoch ms>}`:
 
 | Key | What it does |
 |---|---|
 | `2amradio.favorites` | `☆`/`★` marker ("I liked this"); favorites sort first and can be filtered with `★ only` |
 | `2amradio.failing` | red `Failing — …` box, then amber after 48 h (`FAILING_FRESH_MS`) with a **Dismiss** link |
 | `2amradio.hidden` | removes a station from the list, with a `Show N hidden` toggle |
+| `2amradio.lang` | the language picked in the header; absent means "follow `navigator.languages`" |
+| `2amradio.autoplay` | the opt-in autoplay flag; absent or `enabled: false` means never autoplay |
 
 Rules:
 
@@ -236,6 +244,8 @@ Rules:
   favorite is never cut by `MAX_LISTED`.
 - Stations are never removed or reordered by the site because of a mark; the
   catalog knows nothing about them.
+- **Language and autoplay** are preferences, not marks: `Clear saved data`
+  leaves them alone, and each has its own control in the header.
 - The footer explains all of this *in the page* ("Where is my data stored?",
   live counts, `Clear saved data`), because the data is per browser and per
   origin: clearing site data, another browser/device, a private window or a
@@ -253,10 +263,16 @@ Enforced by `internal/site/site_test.go`:
 
 - the frontend references only relative paths; the sole absolute link is the
   Radio Browser credit;
-- `assets/app.js` contains no `http://` / `https://` / `github.com` literal at
-  all, so the page cannot depend on the upstream deployment;
+- `assets/app.js` and `assets/i18n.js` contain no `http://` / `https://` /
+  `github.com` literal at all, so the page cannot depend on the upstream
+  deployment;
 - `assets/app.js` performs exactly one `fetch()`, for `data/catalog.json`;
 - `assets/styles.css` has no `@import` or remote `url(...)`;
+- `assets/logo.png` and `assets/favicon.png` are local PNGs under 200 KB and the
+  header references them relatively;
+- `assets/i18n.js` keeps its table as strict JSON, so the tests can require every
+  language to define exactly the keys of `en`, with no blank value, no key used
+  by the page missing and no unused key left behind;
 - `data/catalog.json` and `data/location_overrides.json` are committed and must
   parse, with a non-empty catalog and UTC `Z` timestamps, so a fresh clone works
   with no setup;
@@ -265,8 +281,26 @@ Enforced by `internal/site/site_test.go`:
 
 ## Frontend
 
-`index.html`, `assets/styles.css` and `assets/app.js` — plain HTML/CSS/JS, no
-build step, no dependencies:
+`index.html`, `assets/styles.css`, `assets/app.js` and `assets/i18n.js` — plain
+HTML/CSS/JS, no build step, no dependencies:
+
+- the header is the badge (`assets/logo.png`, 192 px, transparent, `alt`
+  carrying the name) with the tagline beside it, and the language picker plus
+  the autoplay checkbox in a tools cluster that wraps under the tagline on
+  narrow screens;
+- every string comes from `assets/i18n.js`: `data-i18n` attributes on static
+  markup, `t(key, params)` for everything the script writes, `Intl.PluralRules`
+  for the few plural forms (Russian needs `one`/`few`/`many`/`other`), and the
+  Radio Browser credit reassembled around the anchor that stays in `index.html`
+  so no URL literal lives in the script; the language defaults to
+  `navigator.languages`, an explicit choice is stored and wins, and
+  `<html lang>` is updated so screen readers follow it;
+- autoplay is opt-in: `maybeAutoplay()` runs from `tick()` and does nothing
+  unless the box is ticked; when it is, a random station (skipping hidden and
+  locally failing ones, and not repeating the previous pick) is played on
+  arrival and again after the 03:00 rollover. A `NotAllowedError` from
+  `audio.play()` means the browser wants a gesture, so the page shows the
+  "blocked the sound — press start" card and that click is the gesture;
 
 - fetches `data/catalog.json` with `cache: 'no-store'`;
 - computes each station's local time from its IANA `timezone` with

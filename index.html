@@ -34,8 +34,25 @@
             data-i18n-aria-label="language_label"
             aria-label="Language"
           ></select>
+          <label
+            class="tool-check"
+            data-i18n-title="autoplay_hint"
+            title="Play a random station when you arrive, and again when the list updates."
+          >
+            <input type="checkbox" id="autoplay" />
+            <span data-i18n="autoplay">Autoplay</span>
+          </label>
         </div>
       </header>
+
+      <section class="autoplay-cta" id="autoplay-cta" hidden>
+        <p class="autoplay-text" data-i18n="autoplay_blocked">
+          Your browser blocked the sound — press start to listen.
+        </p>
+        <button class="autoplay-start" id="autoplay-start" type="button" data-i18n="autoplay_start">
+          Start listening
+        </button>
+      </section>
 
       <section class="player" id="player" hidden aria-live="polite">
         <div class="now">
