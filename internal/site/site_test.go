@@ -88,11 +88,39 @@ func TestStaticHostLayout(t *testing.T) {
 		"index.html",
 		"assets/app.js",
 		"assets/styles.css",
+		"assets/logo.png",
+		"assets/favicon.png",
 		"data/catalog.json",
 		".nojekyll",
 	} {
 		if _, err := os.Stat(filepath.Join(repoRoot, name)); err != nil {
 			t.Errorf("%s is missing: the site cannot be copied to a plain static host without it", name)
+		}
+	}
+}
+
+// TestLogoAssetsStaySmallAndLocal keeps the header image in the page's own
+// directory and light enough that a self-hoster does not ship a megabyte PNG.
+func TestLogoAssetsStaySmallAndLocal(t *testing.T) {
+	html := readFile(t, "index.html")
+	for _, want := range []string{`src="assets/logo.png"`, `href="assets/favicon.png"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html is missing %s", want)
+		}
+	}
+
+	pngSignature := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}
+	for _, name := range []string{"assets/logo.png", "assets/favicon.png"} {
+		path := filepath.Join(repoRoot, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if !strings.HasPrefix(string(data), string(pngSignature)) {
+			t.Errorf("%s is not a PNG file", name)
+		}
+		if len(data) > 200<<10 {
+			t.Errorf("%s is %d bytes; keep the committed logo under 200 KB", name, len(data))
 		}
 	}
 }

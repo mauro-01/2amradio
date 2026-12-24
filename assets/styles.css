@@ -14,6 +14,11 @@
   box-sizing: border-box;
 }
 
+/* The hidden attribute has to win over display:flex cards such as .player. */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -43,19 +48,56 @@ a {
   gap: 1.75rem;
 }
 
-/* header */
+/* header: logo on the left, the description next to it, tools on the right */
 
-.header h1 {
+.header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "logo text tools";
+  align-items: center;
+  gap: 0.5rem 1.1rem;
+}
+
+.brand {
+  grid-area: logo;
   margin: 0;
-  font-size: clamp(1.9rem, 5vw, 2.6rem);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
+  line-height: 0;
+}
+
+.brand-logo {
+  display: block;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 0 28px -8px var(--accent);
 }
 
 .tagline {
-  margin: 0.35rem 0 0;
+  grid-area: text;
+  margin: 0;
   color: var(--muted);
+  max-width: 30rem;
+}
+
+.header-tools {
+  grid-area: tools;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+@media (max-width: 36rem) {
+  .header {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "logo tools"
+      "text text";
+    align-items: start;
+  }
 }
 
 /* player */
