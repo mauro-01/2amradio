@@ -632,6 +632,26 @@ function renderStations() {
   renderListNote();
 }
 
+// One list formatter per language, so place names read "A and B" / "A, B and
+// C" the way the active language expects.
+const listFormatters = new Map();
+
+function listFormat(items) {
+  if (typeof Intl.ListFormat === 'function') {
+    try {
+      let formatter = listFormatters.get(language());
+      if (!formatter) {
+        formatter = new Intl.ListFormat(language(), { style: 'long', type: 'conjunction' });
+        listFormatters.set(language(), formatter);
+      }
+      return formatter.format(items);
+    } catch (err) {
+      // A browser without ListFormat falls back to plain commas below.
+    }
+  }
+  return items.join(', ');
+}
+
 // fullInWindow counts the stations the full catalog would have on air at now:
 // the manifest carries how many stations share each UTC offset, so summing the
 // offsets that are inside their 02:00–03:00 hour right now is exact.
@@ -654,7 +674,7 @@ function renderListNote() {
     return;
   }
   const places = [...new Set(onAir.map((entry) => entry.station.country).filter(Boolean))].slice(0, 3);
-  const where = places.length ? places.join(', ') : t('low_hour_places_none');
+  const where = places.length ? listFormat(places) : t('low_hour_places_none');
   let text = t('low_hour', { n: onAir.length, places: where });
   const fullHere = fullInWindow(limited && limited.full, new Date());
   if (catalog.variant !== 'full' && fullHere >= onAir.length + LOW_DENSITY_GAP) {
@@ -1008,15 +1028,6 @@ function catalogKB(cat) {
   return bytes > 0 ? Math.max(1, Math.round(bytes / 10_000)) * 10 : 0;
 }
 
-// countSkipped counts the stations the page cannot place in time.
-function countSkipped(stations) {
-  let skipped = 0;
-  for (const station of stations) {
-    if (!station.timezone && typeof station.utc_offset_minutes !== 'number') skipped += 1;
-  }
-  return skipped;
-}
-
 // builtSuffix renders ", built <date>." for a catalog.
 function builtSuffix(iso) {
   return iso ? t('catalog_meta_built', { date: new Date(iso).toLocaleString(language()) }) : '';
@@ -1029,36 +1040,32 @@ function oldSuffix(cat) {
   return hours > 0 ? t('catalog_old', { n: hours }) : '';
 }
 
-// limitedLine is the default catalog's row in the footer chooser: size, counts,
-// skipped stations and build date, all read from the manifest.
+// limitedLine is the default catalog's row in the footer chooser: size, counts
+// and build date, all read from the manifest. The intro line explains that the
+// list keeps only stations whose location is known.
 function limitedLine(man, active) {
   const num = (value) => value.toLocaleString(language());
   const total = man.total_count || man.stations.length;
   const kb = catalogKB(man);
-  const skipped = countSkipped(man.stations);
   return (
     t('catalog_limited', {
       size: kb ? t('catalog_size_kb', { kb }) : '',
       n: num(man.stations.length),
       total: num(total),
     }) +
-    (skipped ? t('catalog_meta_skipped', { n: num(skipped) }) : '') +
     builtSuffix(man.generated_at) +
     (active ? oldSuffix(man) : '')
   );
 }
 
 // fullLine is the full catalog's row: the manifest carries everything it needs
-// (size, station count, unresolved count), so nothing has to be downloaded to
-// show it.
+// (size, station count), so nothing has to be downloaded to show it.
 function fullLine(man, active) {
   const info = man.full;
   const num = (value) => value.toLocaleString(language());
   const mb = fullSizeMB(info);
-  const skipped = typeof info.unresolved === 'number' ? info.unresolved : 0;
   return (
     t('catalog_full', { size: mb ? t('catalog_size_mb', { mb }) : '', n: num(info.count) }) +
-    (skipped ? t('catalog_meta_skipped', { n: num(skipped) }) : '') +
     builtSuffix(man.generated_at) +
     (active ? oldSuffix(full) : '')
   );

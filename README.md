@@ -57,8 +57,9 @@ a browser-playable codec (~310 KB gzipped). The footer is a chooser: both
 catalogs are listed with their size, counts and build date —
 
 ```
+Each catalog is renewed once a day with stations that passed the health check; the list shows the ones whose location is known. Your choice is remembered in this browser.
 Limited catalog (~310 KB): 2,000 of 46,904 stations, built 12/25/2026, 3:36:38 AM.
-Full catalog (~6 MB): 46,904 stations (3,944 without a usable timezone), built 12/25/2026, 3:36:38 AM.
+Full catalog (~6 MB): 46,904 stations, built 12/25/2026, 3:36:38 AM.
 [ Using limited catalog ]   [ Load full catalog ]
 ```
 

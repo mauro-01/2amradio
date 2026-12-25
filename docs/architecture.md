@@ -375,13 +375,15 @@ HTML/CSS/JS, no build step, no dependencies:
   served, marked `(catalog is N h old)`; without Cache Storage (insecure origin,
   private window) every call falls back to the network;
 - the footer is a chooser of two rows: the limited one (`catalog_limited`, size
-  from its own `gzip_bytes` rounded to 10 KB, stations without a timezone counted
-  client-side) and the full one (`catalog_full`, size from `full.gzip_bytes`
-  rounded up to whole MB, skipped count from `full.unresolved`), each with its
-  build date; the row in use is tinted green (`is-active`, `aria-current="true"`)
-  and its button reads `Using limited catalog` / `Using full catalog` (disabled),
+  from its own `gzip_bytes` rounded to 10 KB) and the full one (`catalog_full`,
+  size from `full.gzip_bytes` rounded up to whole MB), each with its build
+  date; the row in use is tinted green (`is-active`, `aria-current="true"`) and
+  its button reads `Using limited catalog` / `Using full catalog` (disabled),
   while the other offers `Load limited catalog` / `Load full catalog` — station
-  counts use the page's own number locale;
+  counts use the page's own number locale; the intro line (`catalog_intro`)
+  states the rule both catalogs follow: daily renewal with stations that passed
+  the health check, and the list shows the ones whose location is known (the
+  full file still carries the unresolved ones; `full.unresolved` says how many);
 - `Load full catalog` needs no confirmation when that version is already in
   memory or in the cache, otherwise it asks (`full_load_confirm`) and streams
   `data/catalog-full.json` with a `<progress>` bar — counting decompressed bytes
@@ -409,10 +411,12 @@ HTML/CSS/JS, no build step, no dependencies:
   nothing is shown when there is nothing to list;
 - when fewer than `LOW_DENSITY` (40) stations are on air, a line under the list
   header (`#list-note`) says where it is 2 AM right now — the first three
-  distinct countries of the on-air stations — and, in limited mode, how many
-  more the full catalog has at this minute: `fullInWindow()` sums the manifest's
-  per-offset counts for the offsets that are inside 02:00–03:00 right now, and
-  the clause only appears when that is at least `LOW_DENSITY_GAP` (10) higher;
+  distinct countries of the on-air stations, joined with `Intl.ListFormat` so
+  they read "A and B" / "A, B and C" in the active language (plain commas where
+  the browser has no `ListFormat`) — and, in limited mode, how many more the full
+  catalog has at this minute: `fullInWindow()` sums the manifest's per-offset
+  counts for the offsets that are inside 02:00–03:00 right now, and the clause
+  only appears when that is at least `LOW_DENSITY_GAP` (10) higher;
 - plays the selected `stream_url` in a single `<audio>` element, with
   "Connecting… / On air. / That stream could not be played" states, a
   "Another station" button and a re-render every 30 s so the list follows the

@@ -60,13 +60,12 @@ export const MESSAGES = {
       "one": "{n} day ago",
       "other": "{n} days ago"
     },
-    "catalog_meta_skipped": " ({n} without a usable timezone)",
     "catalog_meta_built": ", built {date}.",
     "catalog_error": "Could not load the catalog ({error}). Retrying shortly…",
     "catalog_limited": "Limited catalog{size}: {n} of {total} stations",
     "catalog_full": "Full catalog{size}: {n} stations",
     "catalog_old": " (catalog is {n} h old)",
-    "catalog_intro": "Each catalog is renewed once a day; your choice is remembered in this browser.",
+    "catalog_intro": "Each catalog is renewed once a day with stations that passed the health check; the list shows the ones whose location is known. Your choice is remembered in this browser.",
     "low_hour": {
       "one": "It is 2 AM right now only in {places} — {n} station on air.",
       "other": "It is 2 AM right now only in {places} — {n} stations on air."
@@ -161,13 +160,12 @@ export const MESSAGES = {
       "one": "hace {n} día",
       "other": "hace {n} días"
     },
-    "catalog_meta_skipped": " ({n} sin zona horaria utilizable)",
     "catalog_meta_built": ", generado {date}.",
     "catalog_error": "No se ha podido cargar el catálogo ({error}). Reintentando en breve…",
     "catalog_limited": "Catálogo limitado{size}: {n} de {total} emisoras",
     "catalog_full": "Catálogo completo{size}: {n} emisoras",
     "catalog_old": " (el catálogo tiene {n} h)",
-    "catalog_intro": "Cada catálogo se renueva una vez al día; tu elección se recuerda en este navegador.",
+    "catalog_intro": "Cada catálogo se renueva una vez al día con emisoras que superaron la comprobación de estado; la lista muestra las que tienen una ubicación conocida. Tu elección se recuerda en este navegador.",
     "low_hour": {
       "one": "Ahora mismo son solo las 2:00 de la madrugada en {places}: {n} emisora en el aire.",
       "other": "Ahora mismo son solo las 2:00 de la madrugada en {places}: {n} emisoras en el aire."
@@ -262,13 +260,12 @@ export const MESSAGES = {
       "one": "há {n} dia",
       "other": "há {n} dias"
     },
-    "catalog_meta_skipped": " ({n} sem fuso horário utilizável)",
     "catalog_meta_built": ", gerado {date}.",
     "catalog_error": "Não foi possível carregar o catálogo ({error}). Tentando de novo em instantes…",
     "catalog_limited": "Catálogo limitado{size}: {n} de {total} rádios",
     "catalog_full": "Catálogo completo{size}: {n} rádios",
     "catalog_old": " (o catálogo tem {n} h)",
-    "catalog_intro": "Cada catálogo é renovado uma vez por dia; a sua escolha fica lembrada neste navegador.",
+    "catalog_intro": "Cada catálogo é renovado uma vez por dia com rádios que passaram na verificação de saúde; a lista mostra as que têm localização conhecida. A sua escolha fica lembrada neste navegador.",
     "low_hour": {
       "one": "Agora são só 2:00 da madrugada em {places} — {n} rádio no ar.",
       "other": "Agora são só 2:00 da madrugada em {places} — {n} rádios no ar."
@@ -363,13 +360,12 @@ export const MESSAGES = {
       "one": "il y a {n} jour",
       "other": "il y a {n} jours"
     },
-    "catalog_meta_skipped": " ({n} sans fuseau horaire exploitable)",
     "catalog_meta_built": ", généré le {date}.",
     "catalog_error": "Impossible de charger le catalogue ({error}). Nouvelle tentative dans un instant…",
     "catalog_limited": "Catalogue limité{size} : {n} radios sur {total}",
     "catalog_full": "Catalogue complet{size} : {n} radios",
     "catalog_old": " (catalogue vieux de {n} h)",
-    "catalog_intro": "Chaque catalogue est renouvelé une fois par jour ; votre choix est mémorisé dans ce navigateur.",
+    "catalog_intro": "Chaque catalogue est renouvelé une fois par jour avec des radios qui ont passé le contrôle de santé ; la liste affiche celles dont l'emplacement est connu. Votre choix est mémorisé dans ce navigateur.",
     "low_hour": {
       "one": "Il n'est 2 h du matin en ce moment qu'à {places} — {n} radio à l'antenne.",
       "other": "Il n'est 2 h du matin en ce moment qu'à {places} — {n} radios à l'antenne."
@@ -464,13 +460,12 @@ export const MESSAGES = {
       "one": "vor {n} Tag",
       "other": "vor {n} Tagen"
     },
-    "catalog_meta_skipped": " ({n} ohne nutzbare Zeitzone)",
     "catalog_meta_built": ", erstellt am {date}.",
     "catalog_error": "Der Katalog konnte nicht geladen werden ({error}). Neuer Versuch in Kürze…",
     "catalog_limited": "Begrenzter Katalog{size}: {n} von {total} Sendern",
     "catalog_full": "Vollständiger Katalog{size}: {n} Sender",
     "catalog_old": " (Katalog ist {n} h alt)",
-    "catalog_intro": "Jeder Katalog wird einmal täglich erneuert; deine Auswahl wird in diesem Browser gemerkt.",
+    "catalog_intro": "Jeder Katalog wird einmal täglich mit Sendern erneuert, die die Zustandsprüfung bestanden haben; die Liste zeigt die, deren Standort bekannt ist. Deine Auswahl wird in diesem Browser gemerkt.",
     "low_hour": {
       "one": "Es ist gerade nur in {places} 2:00 Uhr morgens — {n} Sender auf Sendung.",
       "other": "Es ist gerade nur in {places} 2:00 Uhr morgens — {n} Sender auf Sendung."
@@ -565,13 +560,12 @@ export const MESSAGES = {
       "one": "{n} giorno fa",
       "other": "{n} giorni fa"
     },
-    "catalog_meta_skipped": " ({n} senza fuso orario utilizzabile)",
     "catalog_meta_built": ", generato {date}.",
     "catalog_error": "Impossibile caricare il catalogo ({error}). Nuovo tentativo tra poco…",
     "catalog_limited": "Catalogo limitato{size}: {n} di {total} radio",
     "catalog_full": "Catalogo completo{size}: {n} radio",
     "catalog_old": " (catalogo vecchio di {n} h)",
-    "catalog_intro": "Ogni catalogo viene rinnovato una volta al giorno; la tua scelta resta memorizzata in questo browser.",
+    "catalog_intro": "Ogni catalogo viene rinnovato una volta al giorno con radio che hanno superato il controllo di stato; la lista mostra quelle di cui si conosce la posizione. La tua scelta resta memorizzata in questo browser.",
     "low_hour": {
       "one": "In questo momento sono le 2:00 di notte solo in {places} — {n} radio in onda.",
       "other": "In questo momento sono le 2:00 di notte solo in {places} — {n} radio in onda."
@@ -666,13 +660,12 @@ export const MESSAGES = {
       "one": "{n}일 전",
       "other": "{n}일 전"
     },
-    "catalog_meta_skipped": " (시간대를 알 수 없는 {n}개)",
     "catalog_meta_built": ", {date} 생성.",
     "catalog_error": "카탈로그를 불러오지 못했습니다({error}). 곧 다시 시도합니다…",
     "catalog_limited": "제한 카탈로그{size}: {total}개 중 {n}개 방송",
     "catalog_full": "전체 카탈로그{size}: {n}개 방송",
     "catalog_old": " (카탈로그가 {n}시간 지남)",
-    "catalog_intro": "각 카탈로그는 하루에 한 번 갱신되며, 선택한 카탈로그는 이 브라우저에 기억됩니다.",
+    "catalog_intro": "각 카탈로그는 상태 확인을 통과한 방송으로 하루에 한 번 갱신되며, 목록에는 위치를 알 수 있는 방송만 표시됩니다. 선택한 카탈로그는 이 브라우저에 기억됩니다.",
     "low_hour": {
       "one": "지금 새벽 2시인 곳은 {places}뿐입니다 — 방송 {n}개.",
       "other": "지금 새벽 2시인 곳은 {places}뿐입니다 — 방송 {n}개."
@@ -767,13 +760,12 @@ export const MESSAGES = {
       "one": "{n}日前",
       "other": "{n}日前"
     },
-    "catalog_meta_skipped": "（タイムゾーン不明 {n}局）",
     "catalog_meta_built": "、{date} 作成。",
     "catalog_error": "カタログを読み込めませんでした（{error}）。まもなく再試行します…",
     "catalog_limited": "限定カタログ{size}：{total} 局中 {n} 局",
     "catalog_full": "全カタログ{size}：{n} 局",
     "catalog_old": "（カタログは {n} 時間前）",
-    "catalog_intro": "各カタログは 1 日 1 回更新され、選択はこのブラウザに記憶されます。",
+    "catalog_intro": "各カタログはヘルスチェックに合格した局で 1 日 1 回更新され、リストには所在地が分かる局だけが表示されます。選択はこのブラウザに記憶されます。",
     "low_hour": {
       "one": "現在午前 2 時なのは {places} だけ — {n} 局が放送中。",
       "other": "現在午前 2 時なのは {places} だけ — {n} 局が放送中。"
@@ -872,13 +864,12 @@ export const MESSAGES = {
       "many": "{n} дней назад",
       "other": "{n} дня назад"
     },
-    "catalog_meta_skipped": " ({n} без пригодного часового пояса)",
     "catalog_meta_built": ", собрано {date}.",
     "catalog_error": "Не удалось загрузить каталог ({error}). Скоро повторим попытку…",
     "catalog_limited": "Ограниченный каталог{size}: {n} из {total} станций",
     "catalog_full": "Полный каталог{size}: {n} станций",
     "catalog_old": " (каталогу {n} ч)",
-    "catalog_intro": "Каждый каталог обновляется раз в сутки; ваш выбор запоминается в этом браузере.",
+    "catalog_intro": "Каждый каталог обновляется раз в сутки станциями, прошедшими проверку состояния; в списке показываются те, чьё расположение известно. Ваш выбор запоминается в этом браузере.",
     "low_hour": {
       "one": "Сейчас 2 часа ночи только в {places} — {n} станция в эфире.",
       "few": "Сейчас 2 часа ночи только в {places} — {n} станции в эфире.",
