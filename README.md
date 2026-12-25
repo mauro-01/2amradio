@@ -22,8 +22,8 @@ docs/architecture.md     design, catalog schema, filter rules, CLI reference
 ## Run it locally
 
 ```sh
-# 1. build the catalog (hits the Radio Browser API)
-go run ./cmd/indexer -limit 2000 -v
+# 1. build the default catalog and the full one the toggle offers
+go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json -timeout 20m -v
 
 # 2. serve the site — fetch() needs http, not file://
 go run ./cmd/preview
@@ -32,10 +32,14 @@ go run ./cmd/preview
 
 `cmd/preview` is a small Go static file server (`-addr`, `-dir`) that also sends
 `Cache-Control: no-store` for JSON, so a regenerated catalog shows up on the
-page's next refresh.
+page's next refresh. It serves `data/catalog-full.json` too, so the footer's
+full-catalog toggle works locally exactly as it does on GitHub Pages. Drop
+`-full-out` for a quick 2,000-station build: the page then offers no toggle
+(reading the whole pool takes about 6 minutes and 110 API requests).
 
-Useful indexer flags: `-limit`, `-ttl`, `-enrich N`, `-api`, `-discover`, `-v`.
-See [docs/architecture.md](docs/architecture.md) for the full table.
+Useful indexer flags: `-limit`, `-full-out`, `-ttl`, `-enrich N`, `-api`,
+`-discover`, `-v`. See [docs/architecture.md](docs/architecture.md) for the full
+table.
 
 ## Tests
 
@@ -45,22 +49,49 @@ gofmt -l .
 go vet ./...
 ```
 
+## Limited catalog by default, full catalog on demand
+
+The page downloads one small file: `data/catalog.json`, the 2,000 most-clicked
+stations of the pool Radio Browser's health check accepts, with HTTPS streams in
+a browser-playable codec (~290 KB gzipped). The footer says so
+(`Limited catalog: 2,000 of 46,864 stations`) and offers
+`Load the full catalog (≈6 MB)`: that button asks for confirmation, streams
+`data/catalog-full.json` with a progress bar and a Cancel button, and can be
+turned off again at any time (`Back to the limited catalog`, instant and without
+a network call).
+
+- The full catalog holds ~46,900 stations: ~25 MB uncompressed, ~5.3 MB gzipped.
+  It comes out of the same indexer run, is published next to the default one and
+  is **never committed** (`.gitignore`), so the repository stays small.
+- Both files carry the UTC date as `version`. An open tab re-checks the small
+  manifest (at most every 12 h) and re-downloads the full catalog only when that
+  version changes, so full mode costs at most one download per day.
+- The choice is a preference in this browser (`2amradio.catalog`); clearing the
+  saved data brings the limited catalog back.
+- A clone that never ran `-full-out` serves no full catalog: the toggle reports
+  that it is not published on this host and stays limited. To self-host the full
+  one, run `go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json`.
+- Without the full mode nothing changes: same file, same 12 h refresh, same
+  ~290 KB per visit.
+
 ## Deploying
 
 The site is published at <https://mauro-01.github.io/2amradio/> — a plain GitHub
 Pages project page, no custom domain needed.
 
-`.github/workflows/catalog.yml` runs every 6 hours (and on demand, and on pushes
-that touch code or frontend files): it vets and tests, rebuilds the catalog,
-commits it only when the station data actually changed, and deploys the site to
-GitHub Pages. Pull requests run the checks only; they never commit or deploy.
+`.github/workflows/catalog.yml` runs twice a day (and on demand, and on pushes
+that touch code or frontend files): it vets and tests, rebuilds the default
+catalog and the full catalog, commits only the default one and only when the
+station data actually changed, publishes both and deploys the site to GitHub
+Pages. Pull requests run the checks only; they never commit or deploy.
 
 Two guards keep a bad run away from the live site:
 
 - the indexer runs with `-min-ratio 0.8`, so a partial API fetch (a page that
   fails mid-pagination) cannot quietly publish a catalog with a fifth fewer
   stations than the one already committed — the run goes red and the last good
-  catalog stays live;
+  catalog stays live. With the full catalog the guard watches `total_count`,
+  because a partial fetch still produces a perfect top-2,000;
 - only scheduled and manual runs may push, so a push-triggered run can never
   loop on its own catalog commit.
 
@@ -80,8 +111,9 @@ you:
   repository activity; the catalog commits normally keep that timer fresh, and
   if the Actions tab shows the workflow disabled, **Enable workflow** is the
   whole fix;
-- scheduled runs can be delayed or dropped at busy times. A 12 h `expires_at`
-  against a 6 h cron absorbs one missed run.
+- scheduled runs can be delayed or dropped at busy times. The page checks the
+  manifest at least every 12 h and backs off when the catalog is stale, so a
+  missed run costs freshness, not a broken page; the next run repairs it.
 
 `.github/dependabot.yml` opens a weekly PR when an action's pinned major version
 moves; the `pull_request` job checks it, and nothing is deployed until it is
@@ -95,8 +127,9 @@ run 2amradio, in increasing order of effort:
 | Want | Copy / run | Needs |
 |---|---|---|
 | **Look at it, statically** | `index.html`, `assets/`, `data/catalog.json` → any static host (nginx, Caddy, Netlify, S3, a USB stick) | nothing, no build |
-| **Look at it locally** | `go run ./cmd/preview` in the repo | Go |
+| **Look at it locally** | `go run ./cmd/preview` in the repo (serves the full catalog too, once built) | Go |
 | **Refresh the data** | `go run ./cmd/indexer` | Go + network (Radio Browser API; `-api` picks mirrors) |
+| **Add the full catalog** | `go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json -timeout 20m` | Go + network |
 
 Guaranteed by `internal/site/site_test.go`, which fails `go test ./...` if any of
 these break:
@@ -171,10 +204,11 @@ button.
 - In the list, rows are colour-coded: favorites are gold, a station marked
   failing is soft red, and the station playing right now is green.
 
-Your **language** lives the same way (`2amradio.lang`). The footer's **Clear
-saved data** button wipes *all four* keys — favorites, failing marks, hidden
-stations and language — after asking first; the page then falls back to the
-browser's language.
+Your **language** lives the same way (`2amradio.lang`), and so does the
+**catalog choice** (`2amradio.catalog`). The footer's **Clear saved data** button
+wipes *all five* keys — favorites, failing marks, hidden stations, language and
+the catalog choice — after asking first; the page then falls back to the
+browser's language and to the limited catalog.
 
 What this means in practice: none of it syncs between devices or browsers, a
 private window starts empty, and "Clear site data" wipes it. When self-hosting,

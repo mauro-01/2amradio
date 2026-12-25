@@ -2,9 +2,11 @@ name: catalog
 
 on:
   schedule:
-    # Every 6 hours. The catalog expires 12 hours after it is built, so a
-    # missed run still leaves a valid file behind.
-    - cron: "17 */6 * * *"
+    # Twice a day. The catalog expires 12 hours after it is built and the page
+    # checks it at least every 12 hours, so a missed run still leaves a valid
+    # file behind. The second run is the retry window: it rebuilds the same
+    # daily version, so nobody re-downloads the full catalog because of it.
+    - cron: "17 0,12 * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -84,19 +86,27 @@ jobs:
       # -min-ratio refuses to overwrite the committed catalog when a partial
       # fetch (a page that failed mid-pagination) would drop more than 20% of
       # the stations: the run goes red and the last good catalog stays live.
+      # -full-out also writes the full catalog, which is published next to the
+      # default one and never committed (see .gitignore).
       - name: Build catalog
-        run: go run ./cmd/indexer -limit 2000 -min-ratio 0.8 -v
+        run: >-
+          go run ./cmd/indexer
+          -limit 2000
+          -full-out data/catalog-full.json
+          -min-ratio 0.8
+          -timeout 20m
+          -v
 
       # Commit only when the stations themselves changed: generated_at,
-      # expires_at and the mirror name always move, so they are excluded from
-      # the comparison.
+      # expires_at, the mirror name, the daily version and the full catalog's
+      # byte size move on every build, so they are excluded from the comparison.
       - name: Detect catalog content changes
         id: changes
         run: |
           changed=false
           if git ls-files --error-unmatch data/catalog.json >/dev/null 2>&1; then
-            old="$(git show HEAD:data/catalog.json | jq -S 'del(.generated_at, .expires_at, .source)')"
-            new="$(jq -S 'del(.generated_at, .expires_at, .source)' data/catalog.json)"
+            old="$(git show HEAD:data/catalog.json | jq -S 'del(.generated_at, .expires_at, .source, .version, .full.bytes, .full.gzip_bytes, .full.version)')"
+            new="$(jq -S 'del(.generated_at, .expires_at, .source, .version, .full.bytes, .full.gzip_bytes, .full.version)' data/catalog.json)"
             if [ "$old" != "$new" ]; then
               changed=true
             fi
@@ -123,6 +133,8 @@ jobs:
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
       # Only the site is published: no Go sources, no docs, no workflow files.
+      # The full catalog travels with the deploy but is not committed; a clone
+      # without it simply shows no toggle.
       - name: Stage site
         run: |
           rm -rf public
@@ -130,6 +142,12 @@ jobs:
           cp index.html public/
           cp -r assets public/assets
           cp data/catalog.json public/data/catalog.json
+          if [ -f data/catalog-full.json ]; then
+            cp data/catalog-full.json public/data/catalog-full.json
+            ls -l public/data/catalog-full.json
+          else
+            echo "::warning::data/catalog-full.json is missing: the page will offer no full catalog"
+          fi
           touch public/.nojekyll
 
       - name: Configure Pages

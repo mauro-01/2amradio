@@ -13,6 +13,15 @@ import (
 // SchemaVersion identifies the catalog.json layout.
 const SchemaVersion = 1
 
+// Variant names published in the catalog envelope.
+const (
+	// VariantFull is the whole browser-playable pool: the file the toggle warns
+	// about and downloads on demand.
+	VariantFull = "full"
+	// VariantLimited is the default catalog: the most-clicked slice of the pool.
+	VariantLimited = "limited"
+)
+
 // DefaultTTL is how long a generated catalog stays fresh.
 const DefaultTTL = 12 * time.Hour
 
@@ -46,12 +55,17 @@ type Station struct {
 	Clicks           int      `json:"clicks"`
 }
 
-// Catalog is the document written to data/catalog.json.
+// Catalog is the document written to data/catalog.json (the limited variant)
+// and to data/catalog-full.json (the full one).
 type Catalog struct {
 	SchemaVersion int       `json:"schema_version"`
 	GeneratedAt   string    `json:"generated_at"`
 	ExpiresAt     string    `json:"expires_at"`
 	Source        Source    `json:"source"`
+	Variant       string    `json:"variant,omitempty"`
+	Version       string    `json:"version,omitempty"`
+	TotalCount    int       `json:"total_count,omitempty"`
+	Full          *FullInfo `json:"full,omitempty"`
 	Count         int       `json:"count"`
 	Stations      []Station `json:"stations"`
 }
@@ -60,6 +74,20 @@ type Catalog struct {
 type Source struct {
 	API       string `json:"api"`
 	UserAgent string `json:"user_agent"`
+}
+
+// FullInfo describes the published full catalog. It is recorded on the limited
+// catalog so the page can tell the listener how large the download is, and
+// whether the copy it already holds is still current, without fetching it.
+// Bytes is the uncompressed size, which is what a progress bar can count
+// against (the host sends the body compressed, so Content-Length describes a
+// different quantity); GzipBytes is the size a CDN actually transfers, which is
+// the number worth quoting in a data-usage warning.
+type FullInfo struct {
+	Version   string `json:"version"`
+	Count     int    `json:"count"`
+	Bytes     int    `json:"bytes"`
+	GzipBytes int    `json:"gzip_bytes"`
 }
 
 // Stats summarizes a build. It is logged, not published.
@@ -167,10 +195,63 @@ func Build(raw []radiobrowser.Station, opts BuildOptions) (Catalog, Stats) {
 		GeneratedAt:   now.Format(time.RFC3339),
 		ExpiresAt:     now.Add(ttl).Format(time.RFC3339),
 		Source:        Source{API: opts.API, UserAgent: opts.UserAgent},
+		Variant:       VariantFull,
+		Version:       VersionFor(now),
+		TotalCount:    len(stations),
 		Count:         len(stations),
 		Stations:      stations,
 	}
 	return cat, stats
+}
+
+// VersionFor returns the version stamp of a build at now: the UTC date. A
+// rebuild on the same day keeps the stamp, so a browser that already holds the
+// full catalog only downloads it again when the day actually changes.
+func VersionFor(now time.Time) string {
+	return now.UTC().Format("2006-01-02")
+}
+
+// Limit returns a copy of c keeping at most n stations in the current order,
+// marked as the limited variant. total_count still describes the full catalog,
+// so the page can say "2,000 of 46,210 stations". n <= 0 keeps every station
+// and still marks the result as the limited variant: it is the default file.
+func Limit(c Catalog, n int) Catalog {
+	out := c
+	out.Variant = VariantLimited
+	if out.TotalCount == 0 {
+		out.TotalCount = len(c.Stations)
+	}
+	if n > 0 && n < len(c.Stations) {
+		out.Stations = c.Stations[:n]
+	}
+	out.Count = len(out.Stations)
+	return out
+}
+
+// PublishFull records the published full catalog on a limited catalog: its
+// version (to decide whether a download is needed), its station count, the
+// uncompressed size the progress bar counts against and the compressed size the
+// listener is warned about.
+func PublishFull(limited *Catalog, full Catalog, bytes, gzipBytes int) {
+	limited.Full = &FullInfo{
+		Version:   full.Version,
+		Count:     full.Count,
+		Bytes:     bytes,
+		GzipBytes: gzipBytes,
+	}
+}
+
+// MarshalCompact renders the catalog as a single line with a trailing newline.
+// The full catalog is downloaded by the browser and never read by a human, so
+// indentation would only cost bytes and parse time.
+func MarshalCompact(c Catalog) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(c); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // Marshal renders the catalog as indented JSON with a trailing newline. HTML

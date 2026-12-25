@@ -20,7 +20,8 @@ assets/app.js, styles.css      catalog loading, 2–3 AM selection, paging, <aud
 assets/i18n.js                 nine-language table (strict JSON) + t()/translateDocument()
 assets/flags/*.svg             nine hand-written 20×14 flag icons for the language picker
 assets/logo.png, favicon.png   the badge (192 px, transparent) and the 64 px favicon
-data/catalog.json              generated, published artifact (not hand-edited)
+data/catalog.json              generated default catalog (committed, not hand-edited)
+data/catalog-full.json         generated full catalog (published, never committed)
 data/location_overrides.json   persisted timezone facts (hand-edited + learned)
 .github/workflows/catalog.yml  test → rebuild → commit when changed → deploy Pages
 .github/dependabot.yml         weekly github-actions version bumps
@@ -32,19 +33,26 @@ carries its own timezone database.
 
 ## Data flow
 
-1. One command, suitable for cron: `go run ./cmd/indexer -limit 2000 -v`.
+1. One command, suitable for cron:
+   `go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json -timeout 20m -v`.
 2. Mirrors are discovered from `https://all.api.radio-browser.info/json/servers`,
    with `de1`/`fi1` as static fallbacks. Every request sends
    `User-Agent: 2amradio/0.1`; a failing mirror is skipped for the next one, and
    the last working mirror is reused for subsequent pages.
 3. Stations are requested with
    `hidebroken=true&lastcheckok=1&is_https=true&order=clickcount&reverse=true`,
-   paged with `limit`/`offset` up to `-limit` (default 2000).
-4. `catalog.Filter` drops unusable stations and normalizes the rest.
-5. `catalog.Resolve` assigns an IANA timezone, best evidence first.
-6. `catalog.Build` computes offsets at `generated_at`, sorts deterministically
-   and stamps `generated_at` / `expires_at` in UTC (RFC 3339, `Z`).
-7. The catalog is written atomically (temp file + rename).
+   paged with `limit`/`offset`. Without `-full-out` the fetch stops at `-limit`
+   (default 2000); with it the whole eligible pool is read (~110 pages).
+4. `catalog.Filter` drops unusable stations and normalizes the rest, and
+   `catalog.Resolve` assigns an IANA timezone, best evidence first.
+5. `catalog.Build` computes offsets at `generated_at`, sorts deterministically
+   and stamps `generated_at` / `expires_at` in UTC (RFC 3339, `Z`) plus the
+   daily `version`.
+6. The result is the full catalog. `catalog.Limit` keeps the first `-limit`
+   stations as the default catalog, and `catalog.PublishFull` records the full
+   file's version, station count and uncompressed size on it.
+7. Both files are written atomically (temp file + rename): the default catalog
+   indented and committed, the full one compact, published, never committed.
 
 ## Filter rules
 
@@ -131,7 +139,11 @@ only be off inside one catalog lifetime.
   "generated_at": "2026-12-24T20:00:00Z",
   "expires_at": "2026-12-25T08:00:00Z",
   "source": { "api": "https://de1.api.radio-browser.info", "user_agent": "2amradio/0.1" },
-  "count": 812,
+  "variant": "limited",
+  "version": "2026-12-24",
+  "total_count": 46210,
+  "full": { "version": "2026-12-24", "count": 46210, "bytes": 25039636, "gzip_bytes": 5278230 },
+  "count": 2000,
   "stations": [
     {
       "id": "d1a54d2e-623e-4970-ab11-35f7b56c5ec3",
@@ -168,17 +180,31 @@ Notes:
   from `expires_at` rather than from a fixed cron expectation.
 - Counters (drops, timezone sources, unresolved stations) go to stderr and are
   never part of the artifact.
+- `variant` is `"limited"` for `data/catalog.json` and `"full"` for
+  `data/catalog-full.json`; `total_count` is the size of the full catalog.
+  `full` is present only when the run used `-full-out` and tells the page what
+  the toggle would download: the same daily `version`, the station count, the
+  uncompressed `bytes` the progress bar counts against (the host compresses the
+  body, so `Content-Length` describes a different quantity) and the
+  `gzip_bytes` the listener is warned about, because that is what a CDN
+  transfers. A catalog built without `-full-out` has no `full` block, and the
+  page offers no toggle.
+- `data/catalog-full.json` is the same envelope with `variant: "full"` and every
+  station, written compactly. The full pool is ~25 MB against ~1.4 MB for the
+  default catalog, so it is published by CI but never committed (`.gitignore`,
+  guarded by a test).
 
 ## CLI reference
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `-out` | `data/catalog.json` | catalog path |
+| `-full-out` | – | also write the full catalog here (reads the whole pool) |
 | `-overrides` | `data/location_overrides.json` | persisted location facts |
-| `-limit` | `2000` | stations to fetch |
+| `-limit` | `2000` | stations the default catalog keeps (with `-full-out`; otherwise the fetch cap) |
 | `-pagesize` | `500` | stations per API page |
 | `-ttl` | `12h` | freshness window for `expires_at` |
-| `-timeout` | `90s` | overall budget |
+| `-timeout` | `90s` | overall budget (`20m` with `-full-out`) |
 | `-api` | – | explicit mirrors, skips discovery |
 | `-discover` | `true` | ask the API for the current mirror list |
 | `-enrich` | `0` | Nominatim lookups per run (0 = off) |
@@ -190,6 +216,9 @@ Notes:
 `go test ./...` covers, without touching the network:
 
 - mirror fallback, User-Agent, paging and limit handling (httptest mirrors),
+- the full/limited split (`Limit`, `PublishFull`, compact marshal), the shrink
+  guard watching `total_count`, and a whole run against a fake mirror that must
+  produce both files with a consistent `full` block,
 - filtering/normalization rules and duplicate handling,
 - subdivision, state-name, country and coordinate based resolution,
 - DST-aware offset computation and offset formatting,
@@ -223,15 +252,16 @@ the app also schedules a timer for the exact next change:
 ## Local state (browser only)
 
 There is no shared report store and no issue tracker. Three keys hold station
-marks, all shaped `{"<stationuuid>": {"at": <epoch ms>}}`, and one holds a
-preference, shaped `{"code", "at": <epoch ms>}`:
+marks, all shaped `{"<stationuuid>": {"at": <epoch ms>}}`, and two hold
+preferences:
 
 | Key | What it does |
 |---|---|
 | `2amradio.favorites` | `☆`/`★` marker ("I liked this"); favorites sort first and can be filtered with `★ only` |
 | `2amradio.failing` | red `Failing — …` box, then amber after 48 h (`FAILING_FRESH_MS`) with a **Dismiss** link |
 | `2amradio.hidden` | removes a station from the list, with a `Show N hidden` toggle |
-| `2amradio.lang` | the language picked in the header; absent means "follow `navigator.languages`" |
+| `2amradio.lang` | the language picked in the header, shaped `{"code", "at": <epoch ms>}`; absent means "follow `navigator.languages`" |
+| `2amradio.catalog` | the full-catalog opt-in, shaped `{"variant": "full", "at": <epoch ms>}`; absent means the default (limited) catalog |
 
 Rules:
 
@@ -246,8 +276,10 @@ Rules:
 - Stations are never removed or reordered by the site because of a mark; the
   catalog knows nothing about them.
 - **Language** is a preference, not a mark, and has its own control in the
-  header. `Clear saved data` removes **all four** keys after a confirmation
-  that says so; the page then falls back to `navigator.languages`.
+  header. The **catalog choice** is the other preference: turning the full
+  catalog off removes its key, so the default is the absence of a value.
+  `Clear saved data` removes **all five** keys after a confirmation that says so;
+  the page then falls back to `navigator.languages` and to the limited catalog.
 - The footer explains all of this *in the page* ("Where is my data stored?",
   live counts, `Clear saved data`), because the data is per browser and per
   origin: clearing site data, another browser/device, a private window or a
@@ -269,7 +301,10 @@ Enforced by `internal/site/site_test.go`:
 - `assets/app.js` and `assets/i18n.js` contain no `http://` / `https://` /
   `github.com` literal at all, so the page cannot depend on the upstream
   deployment and the repository link stays a static anchor in the HTML;
-- `assets/app.js` performs exactly one `fetch()`, for `data/catalog.json`;
+- `assets/app.js` performs exactly one `fetch()`, for the two relative catalog
+  paths `data/catalog.json` and `data/catalog-full.json`;
+- `data/catalog-full.json` is listed in `.gitignore`, so the ~25 MB full catalog
+  can never be committed by accident;
 - `assets/styles.css` has no `@import` or remote `url(...)`;
 - `assets/logo.png` and `assets/favicon.png` are local PNGs under 200 KB and the
   header references them relatively;
@@ -304,10 +339,24 @@ HTML/CSS/JS, no build step, no dependencies:
   so no URL literal lives in the script; the language defaults to
   `navigator.languages`, an explicit choice is stored and wins, and
   `<html lang>` is updated so screen readers follow it;
-- fetches `data/catalog.json` with `cache: 'no-store'`;
+- fetches `data/catalog.json` (the manifest, ~290 KB) with `cache: 'no-store'`;
+  the footer's `Load the full catalog (≈N MB)` asks for confirmation and then
+  streams `data/catalog-full.json` with a `<progress>` bar — counting
+  decompressed bytes against `full.bytes`, because the host sends the body
+  compressed — plus a `Cancel` button that aborts the request, remembers the
+  opt-in in `2amradio.catalog`, and offers `Back to the limited catalog`, which
+  switches back instantly with no network call (the full copy stays in memory
+  until the tab is reloaded); a host without the full file answers 404, shows
+  "not published on this host" and stays limited;
+- re-downloads the full catalog only when the manifest's `full.version` differs
+  from the copy already in memory, so an open tab pays for it at most once per
+  published day;
 - computes each station's local time from its IANA `timezone` with
   `Intl.DateTimeFormat` (one cached formatter per zone), falling back to
-  `utc_offset_minutes` when the browser does not know the zone;
+  `utc_offset_minutes` when the browser does not know the zone; the local time is
+  computed once per timezone per tick and reused for every station in that zone,
+  so the full catalog costs a few hundred `Intl` calls per 30 s tick rather than
+  one per station;
 - keeps only the stations whose local time is inside the 02:00–03:00 hour
   (`02:00` included, `03:00` excluded — 01:46 is too early, 03:00 is over),
   favorites first, then `clicks`, then local time; **nothing is capped**: the
@@ -331,8 +380,11 @@ HTML/CSS/JS, no build step, no dependencies:
   it, **Hide** it, filter to `★ only`, and clear *everything* (all four keys)
   from the footer's "Where is my data stored?" block — all `localStorage`, see
   *Local state*; the footer ends with a link to the source on GitHub;
-- refreshes the catalog when `expires_at` passes (and on tab focus if stale),
-  never on a fixed assumption about the cron minute;
+- refreshes the manifest when `expires_at` passes, capped at 12 h so a newer
+  build cannot hide for a whole day, backs off (`1 min → 5 min → 15 min → 60 min`)
+  when the published catalog is already expired instead of re-fetching every
+  minute, and reloads on tab focus only when it is stale; it never assumes a
+  cron minute;
 - skips stations that carry neither `timezone` nor `utc_offset_minutes` and
   says how many were skipped in the footer.
 
@@ -353,25 +405,44 @@ page, so every asset stays relative and no custom domain is involved.
 
 | Trigger | What happens |
 |---|---|
-| `schedule` — `17 */6 * * *` | `index` job: tests, rebuild catalog, maybe commit, deploy |
+| `schedule` — `17 0,12 * * *` | `index` job: tests, rebuild both catalogs, maybe commit, deploy |
 | `workflow_dispatch` | same as above |
 | `push` to `main` on code/frontend/override paths | `index` job: tests, rebuild catalog, deploy (never pushes) |
 | `pull_request` to `main` on the same paths | `test` job only: `go vet` + `go test`; never commits, never deploys |
 
 `index` steps: `actions/setup-go` with `go-version-file: go.mod` → `go vet` /
-`go test` → `go run ./cmd/indexer -limit 2000 -min-ratio 0.8` → compare with
-`HEAD` using `jq -S 'del(.generated_at, .expires_at, .source)'` and commit
-`chore: refresh catalog [skip ci]` only when the station data changed (and only
-from scheduled/manual runs, so a push-triggered run cannot loop) →
-stage `public/` (index.html, assets, `data/catalog.json`, `.nojekyll`) →
-`actions/upload-pages-artifact` + `actions/deploy-pages`.
+`go test` → `go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json
+-min-ratio 0.8 -timeout 20m` → compare with `HEAD` using
+`jq -S 'del(.generated_at, .expires_at, .source, .version, .full.bytes, .full.mb, .full.version)'`
+and commit `chore: refresh catalog [skip ci]` only when the station data changed
+(and only from scheduled/manual runs, so a push-triggered run cannot loop) →
+stage `public/` (index.html, assets, `data/catalog.json`,
+`data/catalog-full.json`, `.nojekyll`) → `actions/upload-pages-artifact` +
+`actions/deploy-pages`.
 
 `-min-ratio 0.8` is the "do not shrink the site" guard. `FetchStations` returns
 the pages fetched so far when a later page fails, so a partial fetch is a smaller
 catalog with no error attached; the indexer then refuses to write a catalog below
 80 % of the one already on disk, the run goes red, and the last good catalog
-stays published. It is off by default so local `-limit 100` experiments still
-work.
+stays published. With `-full-out` the guard compares `total_count`, because a
+partial fetch still produces a perfect top-2000: checking the default count alone
+would let a truncated full catalog through. It is off by default so local
+`-limit 100` experiments still work.
+
+### The full catalog, sizes and limits
+
+Measured on a full run (51,467 eligible, 46,864 kept): the full catalog is 25.0 MB
+compact and 5.3 MB gzipped, about 530 B per station. The committed default
+catalog — the first 2,000 — is 1.4 MB indented and 297 KB gzipped, 149 B per
+station. GitHub Pages caps a published site at 1 GB and has a 100 GB/month soft
+bandwidth limit — about 19,000 full downloads a month, against ~345,000 for the
+default catalog. The page asks before fetching the full file and fetches it only
+once per published daily version, so a tab left open costs at most one download
+per day; on a metered connection the default catalog stays ~290 KB as before.
+
+The cron runs twice a day and both catalogs carry the UTC date as `version`: the
+midnight run publishes the new day, the noon run is the retry window and keeps
+the same version, so nobody re-downloads the full catalog because of it.
 
 `.github/dependabot.yml` opens a weekly PR when an action's major moves; the
 `pull_request` job is what validates those PRs.
@@ -386,8 +457,8 @@ recomputes the 2 AM list from it, so the site keeps working even on a stale
 catalog. Two GitHub behaviours to keep in mind: scheduled workflows are disabled
 after 60 days without repository activity (the catalog commits normally keep that
 timer fresh; re-enabling is one click in the Actions tab), and scheduled runs can
-be delayed or dropped under load — a 12 h `expires_at` against a 6 h cron
-absorbs one missed run.
+be delayed or dropped under load — the page backs off when the catalog is stale,
+so a dropped run costs freshness, not a broken page, and the next run repairs it.
 
 ## Not done yet
 
@@ -405,3 +476,9 @@ notes here are the design-level leftovers.
 - Committing `data/location_overrides.json` changes from any run other than a
   manual `-enrich` invocation (the workflow stages it if it changes, but stays
   at `-enrich 0`).
+- Keeping the full catalog across runs instead of rebuilding it every time: the
+  daily `version` already stops browsers from re-downloading it, and reusing the
+  published file would mean fetching the site from its own deploy.
+- Caching the full catalog in the browser (Cache Storage or IndexedDB) so a
+  reload or a second tab does not download it again. It would put ~7 MB outside
+  `localStorage`, which the storage explanation promises is the only store.

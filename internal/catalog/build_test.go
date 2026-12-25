@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,96 @@ func buildFixture() []radiobrowser.Station {
 	bavaria.URLResolved = "https://example.test/bavaria"
 
 	return []radiobrowser.Station{unknown, bavaria, newYork}
+}
+
+func TestBuildMarksTheFullVariant(t *testing.T) {
+	cat, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
+
+	if cat.Variant != VariantFull {
+		t.Errorf("Variant = %q, want %q", cat.Variant, VariantFull)
+	}
+	if cat.Version != "2026-01-15" {
+		t.Errorf("Version = %q, want the UTC date 2026-01-15", cat.Version)
+	}
+	if cat.TotalCount != 3 {
+		t.Errorf("TotalCount = %d, want 3", cat.TotalCount)
+	}
+}
+
+func TestLimitKeepsTheOrderAndTheTotal(t *testing.T) {
+	full, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
+
+	limited := Limit(full, 2)
+	if limited.Variant != VariantLimited {
+		t.Errorf("Variant = %q, want %q", limited.Variant, VariantLimited)
+	}
+	if limited.Count != 2 || len(limited.Stations) != 2 {
+		t.Fatalf("Count = %d, len = %d, want 2", limited.Count, len(limited.Stations))
+	}
+	if limited.TotalCount != 3 {
+		t.Errorf("TotalCount = %d, want 3 (the full catalog)", limited.TotalCount)
+	}
+	if limited.Stations[0].ID != "uuid-new-york" || limited.Stations[1].ID != "uuid-unknown" {
+		t.Errorf("stations = %q, %q, want the most clicked first", limited.Stations[0].ID, limited.Stations[1].ID)
+	}
+	// The full catalog must come out of Limit untouched.
+	if full.Count != 3 || len(full.Stations) != 3 || full.Variant != VariantFull {
+		t.Errorf("Limit modified the full catalog: count %d, %d stations, variant %q", full.Count, len(full.Stations), full.Variant)
+	}
+}
+
+func TestLimitWithoutACapKeepsEverything(t *testing.T) {
+	full, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
+
+	limited := Limit(full, 0)
+	if limited.Count != 3 || len(limited.Stations) != 3 {
+		t.Errorf("Count = %d, len = %d, want 3", limited.Count, len(limited.Stations))
+	}
+	if limited.Variant != VariantLimited {
+		t.Errorf("Variant = %q, want %q even without a cap", limited.Variant, VariantLimited)
+	}
+	if limited.TotalCount != 3 {
+		t.Errorf("TotalCount = %d, want 3", limited.TotalCount)
+	}
+}
+
+func TestPublishFullRecordsSizeAndVersion(t *testing.T) {
+	full, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
+	limited := Limit(full, 1)
+
+	PublishFull(&limited, full, 2_500_000, 400_000)
+	if limited.Full == nil {
+		t.Fatal("Full = nil, want the published full catalog record")
+	}
+	want := FullInfo{
+		Version:   full.Version,
+		Count:     3,
+		Bytes:     2_500_000,
+		GzipBytes: 400_000,
+	}
+	if *limited.Full != want {
+		t.Errorf("Full = %+v, want %+v", *limited.Full, want)
+	}
+}
+
+func TestMarshalCompactIsOneLine(t *testing.T) {
+	cat, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
+
+	data, err := MarshalCompact(cat)
+	if err != nil {
+		t.Fatalf("MarshalCompact: %v", err)
+	}
+	if strings.Count(string(data), "\n") != 1 || !strings.HasSuffix(string(data), "\n") {
+		t.Errorf("compact JSON has %d newlines, want a single trailing one", strings.Count(string(data), "\n"))
+	}
+
+	var back Catalog
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatalf("compact JSON does not round-trip: %v", err)
+	}
+	if back.Count != cat.Count || back.TotalCount != 3 || back.Variant != VariantFull {
+		t.Errorf("round-trip = count %d, total %d, variant %q", back.Count, back.TotalCount, back.Variant)
+	}
 }
 
 func TestBuildOrdersStationsByClicks(t *testing.T) {

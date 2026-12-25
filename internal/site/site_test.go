@@ -65,8 +65,13 @@ func TestIndexHTMLHasNoAbsoluteDependencies(t *testing.T) {
 func TestAppJSLoadsOnlyTheRelativeCatalog(t *testing.T) {
 	js := readFile(t, "assets/app.js")
 
-	if !strings.Contains(js, "const CATALOG_URL = 'data/catalog.json'") {
-		t.Error("app.js must read the catalog from the relative path data/catalog.json")
+	for _, want := range []string{
+		"const CATALOG_URL = 'data/catalog.json'",
+		"const FULL_CATALOG_URL = 'data/catalog-full.json'",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js must read its catalogs from relative paths: %s is missing", want)
+		}
 	}
 	if got := strings.Count(js, "fetch("); got != 1 {
 		t.Errorf("app.js calls fetch( %d times, want exactly 1", got)
@@ -75,6 +80,16 @@ func TestAppJSLoadsOnlyTheRelativeCatalog(t *testing.T) {
 		if strings.Contains(js, forbidden) {
 			t.Errorf("app.js contains %q: the page must not reference any external URL", forbidden)
 		}
+	}
+}
+
+// TestFullCatalogStaysOutOfGit keeps the full catalog a build artifact: it is
+// around 30 MB, it changes on every run, and the repository only ships the
+// default catalog.
+func TestFullCatalogStaysOutOfGit(t *testing.T) {
+	ignore := readFile(t, ".gitignore")
+	if !strings.Contains(ignore, "data/catalog-full.json") {
+		t.Error(".gitignore must list data/catalog-full.json so the full catalog is never committed")
 	}
 }
 
@@ -290,8 +305,17 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 		SchemaVersion int    `json:"schema_version"`
 		GeneratedAt   string `json:"generated_at"`
 		ExpiresAt     string `json:"expires_at"`
-		Count         int    `json:"count"`
-		Stations      []struct {
+		Variant       string `json:"variant"`
+		Version       string `json:"version"`
+		TotalCount    int    `json:"total_count"`
+		Full          *struct {
+			Version   string `json:"version"`
+			Count     int    `json:"count"`
+			Bytes     int    `json:"bytes"`
+			GzipBytes int    `json:"gzip_bytes"`
+		} `json:"full"`
+		Count    int `json:"count"`
+		Stations []struct {
 			ID        string `json:"id"`
 			Name      string `json:"name"`
 			StreamURL string `json:"stream_url"`
@@ -320,6 +344,21 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 	}
 	if !expires.After(generated) {
 		t.Errorf("expires_at %v is not after generated_at %v", expires, generated)
+	}
+
+	if doc.Variant != "" && doc.Variant != "limited" {
+		t.Errorf("variant = %q, want limited: the committed catalog is the default one", doc.Variant)
+	}
+	if doc.TotalCount != 0 && doc.TotalCount < doc.Count {
+		t.Errorf("total_count = %d is smaller than count = %d", doc.TotalCount, doc.Count)
+	}
+	if doc.Full != nil {
+		if doc.Full.Count == 0 || doc.Full.Bytes == 0 || doc.Full.GzipBytes == 0 || doc.Full.Version == "" {
+			t.Errorf("full block is incomplete: %+v", *doc.Full)
+		}
+		if doc.TotalCount != 0 && doc.Full.Count != doc.TotalCount {
+			t.Errorf("full.count = %d, total_count = %d: both describe the full catalog", doc.Full.Count, doc.TotalCount)
+		}
 	}
 
 	for i, station := range doc.Stations {

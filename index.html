@@ -101,6 +101,20 @@
 
       <footer class="footer">
         <p id="catalog-meta" class="meta"></p>
+        <div class="catalog-scope" id="catalog-scope" hidden>
+          <p class="meta" id="catalog-status" role="status" hidden></p>
+          <progress
+            class="catalog-progress"
+            id="catalog-progress"
+            max="1"
+            value="0"
+            hidden
+          ></progress>
+          <div class="catalog-actions">
+            <button class="catalog-button" id="catalog-toggle" type="button" hidden></button>
+            <button class="catalog-button" id="catalog-cancel" type="button" hidden></button>
+          </div>
+        </div>
         <p class="meta" id="credit">
           <a
             id="credit-link"
@@ -112,7 +126,8 @@
         <details class="storage">
           <summary data-i18n="storage_summary">Where is my data stored?</summary>
           <p class="meta" data-i18n="storage_body">
-            Favorites (★), hidden stations and “Failing” marks are kept only in this browser.
+            Favorites (★), hidden stations, “Failing” marks, your language and the catalog
+            choice are kept only in this browser.
           </p>
           <p class="meta" id="storage-counts"></p>
           <button class="storage-clear" id="clear-storage" type="button" data-i18n="clear_saved">

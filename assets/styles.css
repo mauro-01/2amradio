@@ -601,6 +601,54 @@ audio {
   font-size: 0.8rem;
 }
 
+/* limited / full catalog control under the footer's station count */
+
+.catalog-scope {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.catalog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.catalog-button {
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.catalog-button:hover {
+  border-color: var(--accent);
+}
+
+.catalog-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.catalog-button:disabled {
+  color: var(--muted);
+  opacity: 0.55;
+  cursor: default;
+}
+
+.catalog-progress {
+  width: 100%;
+  max-width: 22rem;
+  height: 0.5rem;
+  accent-color: var(--accent);
+}
+
 @media (max-width: 30rem) {
   .station {
     grid-template-columns: 3.9rem 1fr;

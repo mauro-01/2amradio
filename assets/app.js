@@ -15,7 +15,10 @@ import {
   translateDocument,
 } from './i18n.js';
 
+// The default catalog is the most-clicked slice of the pool; the full one lives
+// next to it and is only fetched when the listener asks for it.
 const CATALOG_URL = 'data/catalog.json';
+const FULL_CATALOG_URL = 'data/catalog-full.json';
 // A station is listed only while its own local time is inside the 02:00–03:00
 // hour: 01:46 is too early, 03:00 is already over.
 const WINDOW_START_MINUTES = 2 * 60;
@@ -25,6 +28,12 @@ const PAGE_SIZE = 40;
 const TICK_MS = 30_000;
 const MIN_REFRESH_MS = 60_000;
 const RETRY_MS = 60_000;
+// The catalog is checked at least this often even when its expires_at is
+// further away, so a newer build cannot stay unnoticed for a whole day.
+const MAX_REFRESH_MS = 12 * 60 * 60 * 1000;
+// Backoff for a catalog whose expires_at has already passed (a dropped rebuild):
+// retrying every minute would turn a stale catalog into a download loop.
+const STALE_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 // All of these lists live in this browser only: no account, no request, nothing
 // shared.
 const HIDDEN_KEY = '2amradio.hidden';
@@ -33,6 +42,8 @@ const FAVORITES_KEY = '2amradio.favorites';
 // The chosen language is one small JSON object in this browser, never on a
 // server.
 const LANGUAGE_KEY = '2amradio.lang';
+// The catalog choice is a preference too: absent means the default (limited).
+const CATALOG_KEY = '2amradio.catalog';
 // A station you marked as failing stays red for this long, then turns amber and
 // suggests a retry. It is never forgotten on its own.
 const FAILING_FRESH_MS = 48 * 60 * 60 * 1000;
@@ -59,6 +70,11 @@ const el = {
   notice: document.getElementById('notice'),
   empty: document.getElementById('empty'),
   meta: document.getElementById('catalog-meta'),
+  catalogScope: document.getElementById('catalog-scope'),
+  catalogStatus: document.getElementById('catalog-status'),
+  catalogProgress: document.getElementById('catalog-progress'),
+  catalogToggle: document.getElementById('catalog-toggle'),
+  catalogCancel: document.getElementById('catalog-cancel'),
   storageCounts: document.getElementById('storage-counts'),
   clearStorage: document.getElementById('clear-storage'),
   lang: document.getElementById('lang'),
@@ -74,7 +90,13 @@ const el = {
   listHead: document.querySelector('.list-head'),
 };
 
-let catalog = null;
+let catalog = null; // the catalog in use: the limited slice or the full one
+let limited = null; // the manifest (data/catalog.json), always loaded
+let full = null; // data/catalog-full.json, once it has been downloaded
+let catalogMode = storedCatalogMode(); // 'limited' (the default) or 'full'
+let fullDownload = null; // AbortController while the full catalog streams
+let staleChecks = 0; // refreshes that found the same expired manifest
+let lastExpiresAt = '';
 let onAir = []; // every station in its 02:00–03:00 hour
 let visible = []; // what the current view shows: onAir, or every favorite
 let pageRows = []; // the PAGE_SIZE slice of visible that is on screen
@@ -109,9 +131,14 @@ function formatterFor(timeZone) {
 }
 
 // localMinutes returns the station's local time as minutes since midnight, or
-// null when the browser cannot work it out.
-function localMinutes(station, now) {
+// null when the browser cannot work it out. The optional cache holds one entry
+// per timezone for the duration of a single tick: every station in a zone agrees
+// on the time, so a full catalog costs a few hundred Intl calls per tick instead
+// of one per station.
+function localMinutes(station, now, cache) {
   if (station.timezone) {
+    const cached = cache && cache.get(station.timezone);
+    if (cached !== undefined) return cached;
     try {
       let hour = 0;
       let minute = 0;
@@ -119,14 +146,23 @@ function localMinutes(station, now) {
         if (part.type === 'hour') hour = Number(part.value);
         else if (part.type === 'minute') minute = Number(part.value);
       }
-      if (Number.isFinite(hour) && Number.isFinite(minute)) return hour * 60 + minute;
+      if (Number.isFinite(hour) && Number.isFinite(minute)) {
+        const value = hour * 60 + minute;
+        if (cache) cache.set(station.timezone, value);
+        return value;
+      }
     } catch (err) {
       // Unknown zone in this browser: fall back to the stored offset below.
     }
   }
   if (typeof station.utc_offset_minutes === 'number') {
+    const key = `offset:${station.utc_offset_minutes}`;
+    const cached = cache && cache.get(key);
+    if (cached !== undefined) return cached;
     const shifted = new Date(now.getTime() + station.utc_offset_minutes * 60_000);
-    return shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
+    const value = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
+    if (cache) cache.set(key, value);
+    return value;
   }
   return null;
 }
@@ -303,11 +339,11 @@ function msToNextMinute(now) {
 }
 
 // nextListChange returns when any station will next enter 02:00 or leave 03:00.
-function nextListChange(now) {
+function nextListChange(now, cache) {
   if (!catalog) return null;
   let best = null;
   for (const station of catalog.stations) {
-    const minutes = localMinutes(station, now);
+    const minutes = localMinutes(station, now, cache);
     if (minutes === null) continue;
     const delta = Math.min(
       minutesUntilNext(minutes, WINDOW_START_MINUTES),
@@ -321,11 +357,11 @@ function nextListChange(now) {
 
 // nextEventAt is the next list change, or the moment the station being played
 // leaves its 2 AM hour — whichever comes first.
-function nextEventAt(now) {
-  const listAt = nextListChange(now);
+function nextEventAt(now, cache) {
+  const listAt = nextListChange(now, cache);
   let rolloverAt = null;
   if (current) {
-    const minutes = localMinutes(current.station, now);
+    const minutes = localMinutes(current.station, now, cache);
     if (minutes !== null) {
       const delta = minutesUntilNext(minutes, WINDOW_END_MINUTES);
       rolloverAt = now.getTime() + msToNextMinute(now) + (delta - 1) * 60_000;
@@ -355,10 +391,10 @@ function rollover() {
   }
 }
 
-function computeOnAir(now) {
+function computeOnAir(now, cache) {
   const candidates = [];
   for (const station of catalog.stations) {
-    const minutes = localMinutes(station, now);
+    const minutes = localMinutes(station, now, cache);
     if (minutes === null) continue; // station without a usable timezone
     if (!inWindow(minutes)) continue; // only the 02:00–03:00 local hour
     candidates.push({ station, minutes, live: true });
@@ -380,11 +416,11 @@ function computeOnAir(now) {
 // knows, live ones first and then the ones closest to their next 2 AM, so the
 // view is never empty just because nothing is on air right now. `wait` is the
 // number of minutes until that station's local clock reaches 02:00 again.
-function favoritesList(now) {
+function favoritesList(now, cache) {
   const entries = [];
   for (const station of catalog.stations) {
     if (!favorites.has(station.id)) continue;
-    const minutes = localMinutes(station, now);
+    const minutes = localMinutes(station, now, cache);
     if (minutes === null) continue; // unknown zone: it can never be listed
     const live = inWindow(minutes);
     entries.push({
@@ -621,21 +657,35 @@ function updateMeta() {
       })
     : '';
   const skipped = catalog.stations.length - withZone;
+  const total = catalog.total_count || catalog.stations.length;
+  const scope =
+    catalog.variant === 'full'
+      ? t('catalog_full', { n: catalog.stations.length })
+      : catalog.variant === 'limited'
+        ? t('catalog_limited', { n: catalog.stations.length, total })
+        : t('catalog_meta', { n: catalog.stations.length });
+  const age = catalog.generated_at
+    ? Math.round((Date.now() - Date.parse(catalog.generated_at)) / 3_600_000)
+    : 0;
+  const old = catalogExpired(catalog) && age > 0 ? t('catalog_old', { n: Math.max(1, age) }) : '';
   el.meta.textContent =
-    t('catalog_meta', { n: catalog.stations.length }) +
+    scope +
     (skipped ? t('catalog_meta_skipped', { n: skipped }) : '') +
-    built;
+    built +
+    old;
 
   el.storageCounts.textContent = t('stored_counts', {
     favorites: t('count_favorites', { n: favorites.size }),
     failing: t('count_failing', { n: failing.size }),
     hidden: t('count_hidden', { n: hidden.size }),
   });
+
+  renderCatalogScope();
 }
 
 // renderBoundary drives the countdown and the rollover banner.
-function renderBoundary(now) {
-  const at = nextEventAt(now);
+function renderBoundary(now, cache) {
+  const at = nextEventAt(now, cache);
   const minutes = at === null ? null : Math.max(0, Math.ceil((at - now.getTime()) / 60_000));
 
   el.boundary.hidden = minutes === null;
@@ -661,9 +711,9 @@ function renderBoundary(now) {
 
 // scheduleBoundary fires tick() exactly when the next change lands, so the
 // rollover does not have to wait for the 30 s tick.
-function scheduleBoundary(now = new Date()) {
+function scheduleBoundary(now = new Date(), cache) {
   clearTimeout(boundaryTimer);
-  const at = nextEventAt(now);
+  const at = nextEventAt(now, cache);
   if (at === null) return;
   const delay = Math.max(250, at - Date.now() + 150);
   boundaryTimer = setTimeout(() => tick(), delay);
@@ -672,11 +722,12 @@ function scheduleBoundary(now = new Date()) {
 function tick() {
   if (!catalog) return;
   const now = new Date();
-  onAir = computeOnAir(now);
+  const cache = new Map(); // one Intl call per timezone, shared by this tick
+  onAir = computeOnAir(now, cache);
 
   let list = onAir;
   if (favoritesOnly && favorites.size === 0) favoritesOnly = false;
-  if (favoritesOnly) list = favoritesList(now);
+  if (favoritesOnly) list = favoritesList(now, cache);
   if (!showHidden && hidden.size > 0) list = list.filter((entry) => !hidden.has(entry.station.id));
   visible = list;
 
@@ -687,7 +738,7 @@ function tick() {
   pageRows = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   if (current) {
-    const minutes = localMinutes(current.station, now);
+    const minutes = localMinutes(current.station, now, cache);
     if (minutes === null || !inWindow(minutes)) {
       // The station's own clock left the 02:00–03:00 hour: stop and start fresh.
       rollover();
@@ -699,38 +750,237 @@ function tick() {
   renderPlayer();
   renderStations();
   updateMeta();
-  renderBoundary(now);
-  scheduleBoundary(now);
+  renderBoundary(now, cache);
+  scheduleBoundary(now, cache);
 }
 
-// scheduleRefresh follows the catalog's expires_at instead of assuming when
-// the indexer runs.
+// catalogExpired reports whether a catalog is past its expires_at.
+function catalogExpired(cat, now = Date.now()) {
+  const expires = cat && cat.expires_at ? Date.parse(cat.expires_at) : NaN;
+  return !Number.isFinite(expires) || now >= expires;
+}
+
+// scheduleRefresh drives the next manifest check. It is capped at
+// MAX_REFRESH_MS so a newer build is noticed within half a day, and it backs
+// off when the manifest is already expired: a missed rebuild must not turn an
+// open tab into a download loop.
 function scheduleRefresh() {
   clearTimeout(refreshTimer);
-  const expires = catalog && catalog.expires_at ? Date.parse(catalog.expires_at) : NaN;
-  const due = Number.isFinite(expires) ? Math.max(expires - Date.now(), MIN_REFRESH_MS) : RETRY_MS;
-  refreshTimer = setTimeout(loadCatalog, due);
+  const now = Date.now();
+  const expires = limited && limited.expires_at ? Date.parse(limited.expires_at) : NaN;
+  let due;
+  if (!Number.isFinite(expires)) {
+    due = RETRY_MS;
+  } else if (expires > now) {
+    due = Math.min(expires - now, MAX_REFRESH_MS);
+  } else {
+    due = STALE_BACKOFF_MS[Math.min(staleChecks, STALE_BACKOFF_MS.length - 1)];
+  }
+  refreshTimer = setTimeout(loadCatalog, Math.max(due, MIN_REFRESH_MS));
 }
 
+// useCatalog makes the given catalog the active one and points the playing
+// station at its fresh record.
+function useCatalog(next) {
+  if (!next) return;
+  catalog = next;
+  if (current) {
+    const updated = catalog.stations.find((station) => station.id === current.station.id);
+    if (updated) current.station = updated;
+  }
+}
+
+// fetchCatalog downloads one catalog file. With onProgress it streams the body
+// and reports the decompressed byte count, which is what the manifest's byte
+// size describes: the host compresses the response, so Content-Length could not
+// be used for an honest progress bar.
+async function fetchCatalog(url, options = {}) {
+  const { onProgress, totalBytes = 0, signal } = options;
+  const response = await fetch(url, { cache: 'no-store', signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+  let data;
+  if (onProgress && response.body && totalBytes > 0) {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let read = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      read += value.length;
+      onProgress(read, totalBytes);
+    }
+    const buffer = new Uint8Array(read);
+    let offset = 0;
+    for (const chunk of chunks) {
+      buffer.set(chunk, offset);
+      offset += chunk.length;
+    }
+    data = JSON.parse(new TextDecoder('utf-8').decode(buffer));
+  } else {
+    data = await response.json();
+  }
+  if (!data || !Array.isArray(data.stations)) throw new Error('unexpected catalog shape');
+  return data;
+}
+
+// loadCatalog refreshes the manifest (data/catalog.json) and, in full mode,
+// the full catalog whenever the manifest announces a different version.
 async function loadCatalog() {
   try {
-    const response = await fetch(CATALOG_URL, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    if (!data || !Array.isArray(data.stations)) throw new Error('unexpected catalog shape');
+    const data = await fetchCatalog(CATALOG_URL);
+    limited = data;
+    if (limited.expires_at === lastExpiresAt && catalogExpired(limited)) staleChecks += 1;
+    else staleChecks = 0;
+    lastExpiresAt = limited.expires_at || '';
 
-    catalog = data;
-    if (current) {
-      const updated = catalog.stations.find((station) => station.id === current.station.id);
-      if (updated) current.station = updated;
-    }
+    const wantsFull = catalogMode === 'full' && Boolean(limited.full);
+    const needsFull = wantsFull && (!full || full.version !== limited.full.version);
+    useCatalog(wantsFull && !needsFull ? full : limited);
     tick();
     scheduleRefresh();
+    if (needsFull) await loadFullCatalog();
   } catch (err) {
     el.meta.textContent = t('catalog_error', { error: err.message });
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(loadCatalog, RETRY_MS);
   }
+}
+
+// storedCatalogMode returns 'full' only when the listener opted in; anything
+// else (no key, another value, blocked storage) means the default catalog.
+function storedCatalogMode() {
+  try {
+    const raw = localStorage.getItem(CATALOG_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    if (data && data.variant === 'full') return 'full';
+  } catch (err) {
+    // Unreadable or blocked storage: stay on the default catalog.
+  }
+  return 'limited';
+}
+
+// saveCatalogMode stores the opt-in. The default is the absence of the key, so
+// turning the full catalog off leaves nothing behind.
+function saveCatalogMode(mode) {
+  try {
+    if (mode === 'full') {
+      localStorage.setItem(CATALOG_KEY, JSON.stringify({ variant: 'full', at: Date.now() }));
+    } else {
+      localStorage.removeItem(CATALOG_KEY);
+    }
+  } catch (err) {
+    // Private mode or a full quota: the choice still applies to this page.
+  }
+}
+
+// setCatalogStatus shows one line under the station count, or clears it.
+function setCatalogStatus(text) {
+  el.catalogStatus.textContent = text;
+  el.catalogStatus.hidden = !text;
+  syncCatalogScope();
+}
+
+// syncCatalogScope hides the whole block when it has nothing to show, so the
+// footer keeps its shape on hosts that publish no full catalog.
+function syncCatalogScope() {
+  el.catalogScope.hidden = el.catalogToggle.hidden && el.catalogCancel.hidden && el.catalogStatus.hidden;
+}
+
+// renderProgress drives the bar and the "x of y MB" line while the full catalog
+// is streaming.
+function renderProgress(read, total) {
+  const mb = (bytes) => (bytes / 1_000_000).toFixed(1);
+  el.catalogProgress.max = total;
+  el.catalogProgress.value = Math.min(read, total);
+  setCatalogStatus(`${t('full_loading')} ${t('full_progress', { read: mb(read), total: mb(total) })}`);
+}
+
+// fullSizeMB is the size quoted to the listener: the compressed size (what a CDN
+// actually transfers) when the manifest has it, else the uncompressed one,
+// rounded up to whole megabytes.
+function fullSizeMB(info) {
+  const bytes = (info && (info.gzip_bytes || info.bytes)) || 0;
+  return Math.max(1, Math.ceil(bytes / 1_000_000));
+}
+
+// renderCatalogScope drives the limited/full control: the button label, the
+// progress bar while a download is streaming, and the Cancel button.
+function renderCatalogScope() {
+  const info = limited && limited.full;
+  const inFull = Boolean(catalog && catalog.variant === 'full');
+  const busy = Boolean(fullDownload);
+
+  el.catalogProgress.hidden = !busy;
+  el.catalogCancel.hidden = !busy;
+  el.catalogCancel.textContent = t('full_cancel');
+  el.catalogToggle.disabled = busy;
+
+  if (busy) {
+    el.catalogToggle.hidden = true;
+  } else if (inFull) {
+    el.catalogToggle.hidden = false;
+    el.catalogToggle.textContent = t('full_back');
+  } else {
+    el.catalogToggle.hidden = !info;
+    if (info) el.catalogToggle.textContent = t('full_load', { mb: fullSizeMB(info) });
+  }
+  syncCatalogScope();
+}
+
+// loadFullCatalog streams the full catalog with a progress bar. The manifest
+// decides whether it is needed: a version already held is never fetched again,
+// so an open tab downloads it at most once per published version.
+async function loadFullCatalog() {
+  if (fullDownload) return;
+  const info = limited && limited.full;
+  if (!info) {
+    setCatalogStatus(t('full_unavailable'));
+    return;
+  }
+  const controller = new AbortController();
+  fullDownload = controller;
+  el.catalogProgress.max = info.bytes || 1;
+  el.catalogProgress.value = 0;
+  renderCatalogScope();
+  setCatalogStatus(t('full_loading'));
+  try {
+    const data = await fetchCatalog(FULL_CATALOG_URL, {
+      signal: controller.signal,
+      totalBytes: info.bytes || 0,
+      onProgress: renderProgress,
+    });
+    full = data;
+    catalogMode = 'full';
+    saveCatalogMode('full');
+    setCatalogStatus('');
+    useCatalog(full);
+    tick();
+    scheduleRefresh();
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      setCatalogStatus('');
+    } else if (err && /HTTP 404/.test(err.message)) {
+      setCatalogStatus(t('full_unavailable'));
+    } else {
+      setCatalogStatus(t('full_error', { error: err.message }));
+    }
+  } finally {
+    fullDownload = null;
+    renderCatalogScope();
+  }
+}
+
+// useLimitedCatalog is the way back: instant, no network, and the opt-in is
+// forgotten.
+function useLimitedCatalog() {
+  catalogMode = 'limited';
+  saveCatalogMode('limited');
+  setCatalogStatus('');
+  useCatalog(limited);
+  tick();
+  scheduleRefresh();
 }
 
 // --- language -------------------------------------------------------------
@@ -897,6 +1147,36 @@ el.favToggle.addEventListener('click', () => {
   tick();
 });
 
+el.catalogToggle.addEventListener('click', () => {
+  if (fullDownload) return;
+  if (catalog && catalog.variant === 'full') {
+    useLimitedCatalog();
+    return;
+  }
+  const info = limited && limited.full;
+  if (!info) {
+    setCatalogStatus(t('full_unavailable'));
+    return;
+  }
+  // Already downloaded this version in this tab: switch without asking or
+  // fetching again.
+  if (full && full.version === info.version) {
+    catalogMode = 'full';
+    saveCatalogMode('full');
+    setCatalogStatus('');
+    useCatalog(full);
+    tick();
+    scheduleRefresh();
+    return;
+  }
+  if (!window.confirm(t('full_load_confirm', { mb: fullSizeMB(info) }))) return;
+  loadFullCatalog();
+});
+
+el.catalogCancel.addEventListener('click', () => {
+  if (fullDownload) fullDownload.abort();
+});
+
 el.pagePrev.addEventListener('click', () => {
   if (page <= 1) return;
   page -= 1;
@@ -916,16 +1196,18 @@ el.nowFav.addEventListener('click', () => {
   if (current) toggleFavorite(current.station.id);
 });
 
-// clearEverything removes every key this page writes: the three station lists
-// and the language preference.
+// clearEverything removes every key this page writes: the three station lists,
+// the language preference and the catalog choice.
 function clearEverything() {
   favorites = new Map();
   failing = new Map();
   hidden = new Set();
   showHidden = false;
   favoritesOnly = false;
+  catalogMode = 'limited';
+  full = null;
   try {
-    for (const key of [HIDDEN_KEY, FAILING_KEY, FAVORITES_KEY, LANGUAGE_KEY]) {
+    for (const key of [HIDDEN_KEY, FAILING_KEY, FAVORITES_KEY, LANGUAGE_KEY, CATALOG_KEY]) {
       localStorage.removeItem(key);
     }
   } catch (err) {
@@ -933,8 +1215,11 @@ function clearEverything() {
   }
   setLanguage(detectLanguage(navigator.languages ?? [navigator.language]));
   applyLanguage();
+  useCatalog(limited);
+  setCatalogStatus('');
   page = 1;
   tick();
+  scheduleRefresh();
 }
 
 el.clearStorage.addEventListener('click', () => {
@@ -942,7 +1227,8 @@ el.clearStorage.addEventListener('click', () => {
     favorites.size === 0 &&
     failing.size === 0 &&
     hidden.size === 0 &&
-    storedLanguage() === null;
+    storedLanguage() === null &&
+    catalogMode !== 'full';
   if (nothingStored) return;
   if (!window.confirm(t('confirm_clear'))) return;
   clearEverything();
@@ -971,8 +1257,7 @@ setInterval(() => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !catalog) return;
-  const expires = Date.parse(catalog.expires_at || '');
-  if (!Number.isFinite(expires) || Date.now() >= expires) loadCatalog();
+  if (catalogExpired(limited || catalog) && !fullDownload) loadCatalog();
   else tick();
 });
 

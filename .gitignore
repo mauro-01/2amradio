@@ -1,6 +1,10 @@
 # Pages staging directory, built by the workflow
 /public/
 
+# The full catalog is built by the indexer and published, never committed: it is
+# around 30 MB and changes on every run.
+/data/catalog-full.json
+
 # locally built binaries
 /indexer
 /preview
