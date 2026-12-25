@@ -57,8 +57,8 @@ a browser-playable codec (~310 KB gzipped). The footer is a chooser: both
 catalogs are listed with their size, counts and build date —
 
 ```
-Limited catalog (~310 KB): 2,000 of 46,850 stations (133 without a usable timezone), built 12/25/2026, 3:06:57 AM.
-Full catalog (~6 MB): 46,850 stations (3,939 without a usable timezone), built 12/25/2026, 3:06:57 AM.
+Limited catalog (~310 KB): 2,000 of 46,904 stations, built 12/25/2026, 3:36:38 AM.
+Full catalog (~6 MB): 46,904 stations (3,944 without a usable timezone), built 12/25/2026, 3:36:38 AM.
 [ Using limited catalog ]   [ Load full catalog ]
 ```
 
@@ -71,7 +71,12 @@ instantly.
   downloaded files are kept in the browser's Cache Storage until they expire, so
   a reload or an open tab costs no data — one download a day at most. Clearing
   the browser data or `Clear saved data` drops that cache.
-- 46,850 is the full catalog: of the 51,454 stations Radio Browser reports as
+- The default 2,000 are picked so the list is never empty: every UTC hour gets
+  its most-clicked stations first (a thin hour keeps all of them), then the rest
+  by clicks, and stations without a usable timezone stay in the full catalog
+  only. When fewer than 40 stations are on air, the page says where it is 2 AM
+  right now and, if the full catalog has more at that hour, how many more.
+- 46,904 is the full catalog: of the 51,503 stations Radio Browser reports as
   healthy and HTTPS, the local filter drops the HLS, playlist, unsupported-codec
   and duplicate ones.
 - The full catalog holds ~46,900 stations: ~25 MB uncompressed, ~5.4 MB gzipped.

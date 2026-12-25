@@ -649,6 +649,12 @@ audio {
   accent-color: var(--accent);
 }
 
+/* the low-density line under the list header */
+
+.list-note {
+  color: #f0d79a;
+}
+
 /* the catalog in use gets the same green as the station playing right now */
 
 .catalog-row {

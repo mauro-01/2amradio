@@ -55,10 +55,10 @@ func TestBuildMarksTheFullVariant(t *testing.T) {
 	}
 }
 
-func TestLimitKeepsTheOrderAndTheTotal(t *testing.T) {
+func TestSelectKeepsEveryHourAndTheOrder(t *testing.T) {
 	full, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
 
-	limited := Limit(full, 2)
+	limited := Select(full, 2)
 	if limited.Variant != VariantLimited {
 		t.Errorf("Variant = %q, want %q", limited.Variant, VariantLimited)
 	}
@@ -68,21 +68,28 @@ func TestLimitKeepsTheOrderAndTheTotal(t *testing.T) {
 	if limited.TotalCount != 3 {
 		t.Errorf("TotalCount = %d, want 3 (the full catalog)", limited.TotalCount)
 	}
-	if limited.Stations[0].ID != "uuid-new-york" || limited.Stations[1].ID != "uuid-unknown" {
+	// The station without a usable timezone never makes it into the default one.
+	for _, s := range limited.Stations {
+		if s.ID == "uuid-unknown" {
+			t.Error("Select kept a station without a usable timezone")
+		}
+	}
+	// Clicks order is kept: New York (100) before Bavaria (5).
+	if limited.Stations[0].ID != "uuid-new-york" || limited.Stations[1].ID != "uuid-bavaria" {
 		t.Errorf("stations = %q, %q, want the most clicked first", limited.Stations[0].ID, limited.Stations[1].ID)
 	}
-	// The full catalog must come out of Limit untouched.
+	// The full catalog must come out of Select untouched.
 	if full.Count != 3 || len(full.Stations) != 3 || full.Variant != VariantFull {
-		t.Errorf("Limit modified the full catalog: count %d, %d stations, variant %q", full.Count, len(full.Stations), full.Variant)
+		t.Errorf("Select modified the full catalog: count %d, %d stations, variant %q", full.Count, len(full.Stations), full.Variant)
 	}
 }
 
-func TestLimitWithoutACapKeepsEverything(t *testing.T) {
+func TestSelectWithoutACapKeepsEveryUsableStation(t *testing.T) {
 	full, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
 
-	limited := Limit(full, 0)
-	if limited.Count != 3 || len(limited.Stations) != 3 {
-		t.Errorf("Count = %d, len = %d, want 3", limited.Count, len(limited.Stations))
+	limited := Select(full, 0)
+	if limited.Count != 2 || len(limited.Stations) != 2 {
+		t.Errorf("Count = %d, len = %d, want 2 usable stations", limited.Count, len(limited.Stations))
 	}
 	if limited.Variant != VariantLimited {
 		t.Errorf("Variant = %q, want %q even without a cap", limited.Variant, VariantLimited)
@@ -92,23 +99,66 @@ func TestLimitWithoutACapKeepsEverything(t *testing.T) {
 	}
 }
 
+// A thin hour keeps its whole bucket, but still never more stations than the
+// slice allows.
+func TestSelectKeepsAThinHourWhole(t *testing.T) {
+	raw := make([]radiobrowser.Station, 0, 3)
+	for i := 0; i < 3; i++ {
+		s := healthyStation()
+		s.UUID = "uuid-de-" + string(rune('a'+i))
+		s.Name = "DE " + string(rune('a'+i))
+		s.URL = "https://example.test/de-" + string(rune('a'+i))
+		s.URLResolved = s.URL
+		s.Clicks = 30 - i
+		raw = append(raw, s)
+	}
+	full, _ := Build(raw, BuildOptions{Now: testNow, TTL: 12 * time.Hour})
+
+	all := Select(full, 10)
+	if all.Count != 3 {
+		t.Errorf("Count = %d, want all 3 of the thin hour", all.Count)
+	}
+	capped := Select(full, 2)
+	if capped.Count != 2 {
+		t.Errorf("Count = %d, want the cap of 2 to win over the thin-hour rule", capped.Count)
+	}
+	if capped.Stations[0].ID != "uuid-de-a" || capped.Stations[1].ID != "uuid-de-b" {
+		t.Errorf("stations = %q, %q, want the most clicked first", capped.Stations[0].ID, capped.Stations[1].ID)
+	}
+}
+
+func TestOffsetCountsGroupsAndSorts(t *testing.T) {
+	cat, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
+
+	got := OffsetCounts(cat.Stations)
+	want := []OffsetCount{{Offset: -300, Count: 1}, {Offset: 60, Count: 1}}
+	if len(got) != len(want) {
+		t.Fatalf("OffsetCounts = %v, want %v (the station without a timezone is left out)", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("OffsetCounts[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestPublishFullRecordsSizeAndVersion(t *testing.T) {
 	full, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
-	limited := Limit(full, 1)
+	limited := Select(full, 1)
 
-	PublishFull(&limited, full, 2_500_000, 400_000, 1)
+	PublishFull(&limited, full, 2_500_000, 400_000, 1, OffsetCounts(full.Stations))
 	if limited.Full == nil {
 		t.Fatal("Full = nil, want the published full catalog record")
 	}
-	want := FullInfo{
-		Version:    full.Version,
-		Count:      3,
-		Unresolved: 1,
-		Bytes:      2_500_000,
-		GzipBytes:  400_000,
+	info := limited.Full
+	if info.Version != full.Version || info.Count != 3 || info.Unresolved != 1 {
+		t.Errorf("Full = %+v, want version %q, count 3, unresolved 1", *info, full.Version)
 	}
-	if *limited.Full != want {
-		t.Errorf("Full = %+v, want %+v", *limited.Full, want)
+	if info.Bytes != 2_500_000 || info.GzipBytes != 400_000 {
+		t.Errorf("sizes = %d / %d, want 2_500_000 / 400_000", info.Bytes, info.GzipBytes)
+	}
+	if len(info.Offsets) != 2 || info.Offsets[0].Offset != -300 || info.Offsets[1].Offset != 60 {
+		t.Errorf("Offsets = %v, want one entry per UTC offset", info.Offsets)
 	}
 }
 

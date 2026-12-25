@@ -98,6 +98,16 @@ type FullInfo struct {
 	Unresolved int    `json:"unresolved"`
 	Bytes      int    `json:"bytes"`
 	GzipBytes  int    `json:"gzip_bytes"`
+	// Offsets counts how many stations of the full catalog share each UTC
+	// offset. The page sums the offsets that are at 2 AM right now to tell a
+	// listener how many more the full catalog would add at a thin hour.
+	Offsets []OffsetCount `json:"offsets,omitempty"`
+}
+
+// OffsetCount is how many stations of a catalog share one UTC offset.
+type OffsetCount struct {
+	Offset int `json:"offset"`
+	Count  int `json:"count"`
 }
 
 // Stats summarizes a build. It is logged, not published.
@@ -221,34 +231,129 @@ func VersionFor(now time.Time) string {
 	return now.UTC().Format("2006-01-02")
 }
 
-// Limit returns a copy of c keeping at most n stations in the current order,
-// marked as the limited variant. total_count still describes the full catalog,
-// so the page can say "2,000 of 46,210 stations". n <= 0 keeps every station
-// and still marks the result as the limited variant: it is the default file.
-func Limit(c Catalog, n int) Catalog {
+// sparseHour is the bucket size below which a UTC hour keeps every station it
+// has in the default catalog instead of only the quota.
+const sparseHour = 50
+
+// hoursOfDay is the number of hourly buckets Select spreads its quota over.
+const hoursOfDay = 24
+
+// Select returns a copy of c holding at most n stations, marked as the limited
+// variant. Stations without a usable timezone are left out: the page could never
+// list them. Every UTC hour first gets the most-clicked stations whose local
+// clock reaches 02:00 in it — a whole hourly bucket when it is thin — so the
+// default catalog has something on air at any hour of the day; the remaining
+// slots go to the most-clicked stations overall. The (clicks, name, id) order is
+// kept and total_count still describes the full catalog.
+func Select(c Catalog, n int) Catalog {
+	if n <= 0 || n > len(c.Stations) {
+		n = len(c.Stations)
+	}
+	quota := n / (4 * hoursOfDay)
+	if quota < 1 {
+		quota = 1
+	}
+
+	sizes := make(map[int]int, hoursOfDay)
+	for _, s := range c.Stations {
+		if h := bucketHour(s); h >= 0 {
+			sizes[h]++
+		}
+	}
+
+	selected := make([]bool, len(c.Stations))
+	picked := 0
+	taken := make(map[int]int, hoursOfDay)
+	for i, s := range c.Stations {
+		if picked >= n {
+			break
+		}
+		h := bucketHour(s)
+		if h < 0 {
+			continue
+		}
+		limit := quota
+		if sizes[h] < sparseHour {
+			limit = sizes[h] // a thin hour keeps every station it has
+		}
+		if taken[h] >= limit {
+			continue
+		}
+		taken[h]++
+		selected[i] = true
+		picked++
+	}
+	for i, s := range c.Stations {
+		if picked >= n {
+			break
+		}
+		if selected[i] || bucketHour(s) < 0 {
+			continue
+		}
+		selected[i] = true
+		picked++
+	}
+
 	out := c
+	out.Stations = make([]Station, 0, picked)
+	for i, s := range c.Stations {
+		if selected[i] {
+			out.Stations = append(out.Stations, s)
+		}
+	}
 	out.Variant = VariantLimited
 	if out.TotalCount == 0 {
 		out.TotalCount = len(c.Stations)
 	}
-	if n > 0 && n < len(c.Stations) {
-		out.Stations = c.Stations[:n]
-	}
 	out.Count = len(out.Stations)
+	return out
+}
+
+// bucketHour is the UTC hour in which a station's local clock reaches 02:00, or
+// -1 when the station has no usable timezone.
+func bucketHour(s Station) int {
+	if s.UTCOffsetMinutes == nil {
+		return -1
+	}
+	minutes := ((120-*s.UTCOffsetMinutes)%1440 + 1440) % 1440
+	return minutes / 60
+}
+
+// OffsetCounts groups stations by UTC offset, sorted by offset. Stations
+// without a usable timezone are left out: the page can never list them.
+func OffsetCounts(stations []Station) []OffsetCount {
+	counts := make(map[int]int, 32)
+	for _, s := range stations {
+		if s.UTCOffsetMinutes == nil {
+			continue
+		}
+		counts[*s.UTCOffsetMinutes]++
+	}
+	offsets := make([]int, 0, len(counts))
+	for o := range counts {
+		offsets = append(offsets, o)
+	}
+	sort.Ints(offsets)
+	out := make([]OffsetCount, 0, len(offsets))
+	for _, o := range offsets {
+		out = append(out, OffsetCount{Offset: o, Count: counts[o]})
+	}
 	return out
 }
 
 // PublishFull records the published full catalog on a limited catalog: its
 // version (to decide whether a download is needed), its station count, how many
 // of those still lack a timezone, the uncompressed size the progress bar counts
-// against and the compressed size the listener is warned about.
-func PublishFull(limited *Catalog, full Catalog, bytes, gzipBytes, unresolved int) {
+// against, the compressed size the listener is warned about and how many
+// stations it has per UTC offset.
+func PublishFull(limited *Catalog, full Catalog, bytes, gzipBytes, unresolved int, offsets []OffsetCount) {
 	limited.Full = &FullInfo{
 		Version:    full.Version,
 		Count:      full.Count,
 		Unresolved: unresolved,
 		Bytes:      bytes,
 		GzipBytes:  gzipBytes,
+		Offsets:    offsets,
 	}
 }
 

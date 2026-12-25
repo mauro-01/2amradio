@@ -67,6 +67,15 @@ export const MESSAGES = {
     "catalog_full": "Full catalog{size}: {n} stations",
     "catalog_old": " (catalog is {n} h old)",
     "catalog_intro": "Each catalog is renewed once a day; your choice is remembered in this browser.",
+    "low_hour": {
+      "one": "It is 2 AM right now only in {places} — {n} station on air.",
+      "other": "It is 2 AM right now only in {places} — {n} stations on air."
+    },
+    "low_hour_more": {
+      "one": "The full catalog has {n} more at this hour.",
+      "other": "The full catalog has {n} more at this hour."
+    },
+    "low_hour_places_none": "a few places",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Load limited catalog",
@@ -159,6 +168,15 @@ export const MESSAGES = {
     "catalog_full": "Catálogo completo{size}: {n} emisoras",
     "catalog_old": " (el catálogo tiene {n} h)",
     "catalog_intro": "Cada catálogo se renueva una vez al día; tu elección se recuerda en este navegador.",
+    "low_hour": {
+      "one": "Ahora mismo son solo las 2:00 de la madrugada en {places}: {n} emisora en el aire.",
+      "other": "Ahora mismo son solo las 2:00 de la madrugada en {places}: {n} emisoras en el aire."
+    },
+    "low_hour_more": {
+      "one": "El catálogo completo tiene {n} más a esta hora.",
+      "other": "El catálogo completo tiene {n} más a esta hora."
+    },
+    "low_hour_places_none": "unos pocos lugares",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Cargar catálogo limitado",
@@ -251,6 +269,15 @@ export const MESSAGES = {
     "catalog_full": "Catálogo completo{size}: {n} rádios",
     "catalog_old": " (o catálogo tem {n} h)",
     "catalog_intro": "Cada catálogo é renovado uma vez por dia; a sua escolha fica lembrada neste navegador.",
+    "low_hour": {
+      "one": "Agora são só 2:00 da madrugada em {places} — {n} rádio no ar.",
+      "other": "Agora são só 2:00 da madrugada em {places} — {n} rádios no ar."
+    },
+    "low_hour_more": {
+      "one": "O catálogo completo tem mais {n} a esta hora.",
+      "other": "O catálogo completo tem mais {n} a esta hora."
+    },
+    "low_hour_places_none": "alguns lugares",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Carregar catálogo limitado",
@@ -343,6 +370,15 @@ export const MESSAGES = {
     "catalog_full": "Catalogue complet{size} : {n} radios",
     "catalog_old": " (catalogue vieux de {n} h)",
     "catalog_intro": "Chaque catalogue est renouvelé une fois par jour ; votre choix est mémorisé dans ce navigateur.",
+    "low_hour": {
+      "one": "Il n'est 2 h du matin en ce moment qu'à {places} — {n} radio à l'antenne.",
+      "other": "Il n'est 2 h du matin en ce moment qu'à {places} — {n} radios à l'antenne."
+    },
+    "low_hour_more": {
+      "one": "Le catalogue complet en a {n} de plus à cette heure.",
+      "other": "Le catalogue complet en a {n} de plus à cette heure."
+    },
+    "low_hour_places_none": "quelques endroits",
     "catalog_size_kb": " (~{kb} Ko)",
     "catalog_size_mb": " (~{mb} Mo)",
     "limited_load": "Charger le catalogue limité",
@@ -435,6 +471,15 @@ export const MESSAGES = {
     "catalog_full": "Vollständiger Katalog{size}: {n} Sender",
     "catalog_old": " (Katalog ist {n} h alt)",
     "catalog_intro": "Jeder Katalog wird einmal täglich erneuert; deine Auswahl wird in diesem Browser gemerkt.",
+    "low_hour": {
+      "one": "Es ist gerade nur in {places} 2:00 Uhr morgens — {n} Sender auf Sendung.",
+      "other": "Es ist gerade nur in {places} 2:00 Uhr morgens — {n} Sender auf Sendung."
+    },
+    "low_hour_more": {
+      "one": "Der vollständige Katalog hat zu dieser Stunde {n} mehr.",
+      "other": "Der vollständige Katalog hat zu dieser Stunde {n} mehr."
+    },
+    "low_hour_places_none": "wenigen Orten",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Begrenzten Katalog laden",
@@ -527,6 +572,15 @@ export const MESSAGES = {
     "catalog_full": "Catalogo completo{size}: {n} radio",
     "catalog_old": " (catalogo vecchio di {n} h)",
     "catalog_intro": "Ogni catalogo viene rinnovato una volta al giorno; la tua scelta resta memorizzata in questo browser.",
+    "low_hour": {
+      "one": "In questo momento sono le 2:00 di notte solo in {places} — {n} radio in onda.",
+      "other": "In questo momento sono le 2:00 di notte solo in {places} — {n} radio in onda."
+    },
+    "low_hour_more": {
+      "one": "Il catalogo completo ne ha {n} in più a quest'ora.",
+      "other": "Il catalogo completo ne ha {n} in più a quest'ora."
+    },
+    "low_hour_places_none": "pochi luoghi",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Carica catalogo limitato",
@@ -619,6 +673,15 @@ export const MESSAGES = {
     "catalog_full": "전체 카탈로그{size}: {n}개 방송",
     "catalog_old": " (카탈로그가 {n}시간 지남)",
     "catalog_intro": "각 카탈로그는 하루에 한 번 갱신되며, 선택한 카탈로그는 이 브라우저에 기억됩니다.",
+    "low_hour": {
+      "one": "지금 새벽 2시인 곳은 {places}뿐입니다 — 방송 {n}개.",
+      "other": "지금 새벽 2시인 곳은 {places}뿐입니다 — 방송 {n}개."
+    },
+    "low_hour_more": {
+      "one": "이 시간에 전체 카탈로그에는 {n}개가 더 있습니다.",
+      "other": "이 시간에 전체 카탈로그에는 {n}개가 더 있습니다."
+    },
+    "low_hour_places_none": "몇몇 지역",
     "catalog_size_kb": " (약 {kb} KB)",
     "catalog_size_mb": " (약 {mb} MB)",
     "limited_load": "제한 카탈로그 불러오기",
@@ -711,6 +774,15 @@ export const MESSAGES = {
     "catalog_full": "全カタログ{size}：{n} 局",
     "catalog_old": "（カタログは {n} 時間前）",
     "catalog_intro": "各カタログは 1 日 1 回更新され、選択はこのブラウザに記憶されます。",
+    "low_hour": {
+      "one": "現在午前 2 時なのは {places} だけ — {n} 局が放送中。",
+      "other": "現在午前 2 時なのは {places} だけ — {n} 局が放送中。"
+    },
+    "low_hour_more": {
+      "one": "この時間、全カタログにはさらに {n} 局あります。",
+      "other": "この時間、全カタログにはさらに {n} 局あります。"
+    },
+    "low_hour_places_none": "いくつかの地域",
     "catalog_size_kb": "（約 {kb} KB）",
     "catalog_size_mb": "（約 {mb} MB）",
     "limited_load": "限定カタログを読み込む",
@@ -807,6 +879,19 @@ export const MESSAGES = {
     "catalog_full": "Полный каталог{size}: {n} станций",
     "catalog_old": " (каталогу {n} ч)",
     "catalog_intro": "Каждый каталог обновляется раз в сутки; ваш выбор запоминается в этом браузере.",
+    "low_hour": {
+      "one": "Сейчас 2 часа ночи только в {places} — {n} станция в эфире.",
+      "few": "Сейчас 2 часа ночи только в {places} — {n} станции в эфире.",
+      "many": "Сейчас 2 часа ночи только в {places} — {n} станций в эфире.",
+      "other": "Сейчас 2 часа ночи только в {places} — {n} станции в эфире."
+    },
+    "low_hour_more": {
+      "one": "В полном каталоге в этот час на {n} станцию больше.",
+      "few": "В полном каталоге в этот час на {n} станции больше.",
+      "many": "В полном каталоге в этот час на {n} станций больше.",
+      "other": "В полном каталоге в этот час на {n} станции больше."
+    },
+    "low_hour_places_none": "нескольких местах",
     "catalog_size_kb": " (≈{kb} КБ)",
     "catalog_size_mb": " (≈{mb} МБ)",
     "limited_load": "Загрузить ограниченный каталог",

@@ -48,9 +48,12 @@ carries its own timezone database.
 5. `catalog.Build` computes offsets at `generated_at`, sorts deterministically
    and stamps `generated_at` / `expires_at` in UTC (RFC 3339, `Z`) plus the
    daily `version`.
-6. The result is the full catalog. `catalog.Limit` keeps the first `-limit`
-   stations as the default catalog, and `catalog.PublishFull` records the full
-   file's version, station count and uncompressed size on it.
+6. The result is the full catalog. `catalog.Select` keeps `-limit` stations as
+   the default catalog: the most-clicked stations of every UTC hour first (a
+   whole hourly bucket when it is thin), then the rest by clicks, leaving out
+   stations without a usable timezone — so the default list is never empty at
+   any hour of the day. `catalog.PublishFull` records the full file's version,
+   station count, unresolved count, sizes and `catalog.OffsetCounts` on it.
 7. Both files are written atomically (temp file + rename): the default catalog
    indented and committed, the full one compact, published, never committed.
 
@@ -142,7 +145,8 @@ only be off inside one catalog lifetime.
   "variant": "limited",
   "version": "2026-12-24",
   "total_count": 46210,
-  "full": { "version": "2026-12-24", "count": 46210, "unresolved": 3941, "bytes": 25039636, "gzip_bytes": 5278230 },
+  "full": { "version": "2026-12-24", "count": 46210, "unresolved": 3941, "bytes": 25039636, "gzip_bytes": 5278230,
+            "offsets": [ { "offset": 60, "count": 13431 }, { "offset": 330, "count": 566 } ] },
   "gzip_bytes": 297196,
   "count": 2000,
   "stations": [
@@ -187,10 +191,12 @@ Notes:
   the other catalog would cost: the same daily `version`, the station count,
   how many of those stations still have no usable timezone (`unresolved`), the
   uncompressed `bytes` the progress bar counts against (the host compresses the
-  body, so `Content-Length` describes a different quantity) and the
-  `gzip_bytes` the listener is warned about, because that is what a CDN
-  transfers. A catalog built without `-full-out` has no `full` block, and the
-  page offers no chooser.
+  body, so `Content-Length` describes a different quantity), the `gzip_bytes`
+  the listener is warned about, because that is what a CDN transfers, and
+  `offsets` — one `{offset, count}` entry per UTC offset, which the page sums for
+  the offsets inside 02:00–03:00 right now to say how many stations the full
+  catalog would add at a thin hour. A catalog built without `-full-out` has no
+  `full` block, and the page offers no chooser.
 - `data/catalog-full.json` is the same envelope with `variant: "full"` and every
   station, written compactly. The full pool is ~25 MB against ~1.4 MB for the
   default catalog, so it is published by CI but never committed (`.gitignore`,
@@ -207,7 +213,7 @@ Notes:
 | `-out` | `data/catalog.json` | catalog path |
 | `-full-out` | – | also write the full catalog here (reads the whole pool) |
 | `-overrides` | `data/location_overrides.json` | persisted location facts |
-| `-limit` | `2000` | stations the default catalog keeps (with `-full-out`; otherwise the fetch cap) |
+| `-limit` | `2000` | stations the default catalog keeps, spread over the 24 UTC hours first (with `-full-out`; otherwise the fetch cap) |
 | `-pagesize` | `500` | stations per API page |
 | `-ttl` | `24h` | freshness window for `expires_at` (one day, like `version`) |
 | `-timeout` | `90s` | overall budget (`20m` with `-full-out`) |
@@ -222,9 +228,10 @@ Notes:
 `go test ./...` covers, without touching the network:
 
 - mirror fallback, User-Agent, paging and limit handling (httptest mirrors),
-- the full/limited split (`Limit`, `PublishFull`, compact marshal), the shrink
-  guard watching `total_count`, and a whole run against a fake mirror that must
-  produce both files with a consistent `full` block,
+- the full/limited split (`Select` hourly quota, `OffsetCounts`, `PublishFull`,
+  compact marshal), the shrink guard watching `total_count`, and a whole run
+  against a fake mirror that must produce both files with a consistent `full`
+  block,
 - filtering/normalization rules and duplicate handling,
 - subdivision, state-name, country and coordinate based resolution,
 - DST-aware offset computation and offset formatting,
@@ -232,9 +239,12 @@ Notes:
 - catalog envelope, ordering, determinism and HTML-safe JSON,
 - overrides load/save round-trips and atomic writes,
 - `internal/site`: no CDN/absolute URLs in the page, single relative `fetch`,
-  committed catalog and data files usable as they are, the logo and favicon are
-  local PNGs under 200 KB, every language defines exactly the keys of `en`, and
-  every key the page uses exists (and no unused key is left behind).
+  committed catalog and data files usable as they are, the default catalog has
+  something on air in every UTC hour and holds no station without a timezone,
+  `full.offsets` sums to the full count minus its unresolved stations, the logo
+  and favicon are local PNGs under 200 KB, every language defines exactly the
+  keys of `en`, and every key the page uses exists (and no unused key is left
+  behind).
 
 ## Rollover at 03:00
 
@@ -397,6 +407,12 @@ HTML/CSS/JS, no build step, no dependencies:
   the list is every resolvable favorite instead, off-air ones included as
   described in *Local state*; **Another station** only ever picks live entries;
   nothing is shown when there is nothing to list;
+- when fewer than `LOW_DENSITY` (40) stations are on air, a line under the list
+  header (`#list-note`) says where it is 2 AM right now — the first three
+  distinct countries of the on-air stations — and, in limited mode, how many
+  more the full catalog has at this minute: `fullInWindow()` sums the manifest's
+  per-offset counts for the offsets that are inside 02:00–03:00 right now, and
+  the clause only appears when that is at least `LOW_DENSITY_GAP` (10) higher;
 - plays the selected `stream_url` in a single `<audio>` element, with
   "Connecting… / On air. / That stream could not be played" states, a
   "Another station" button and a re-render every 30 s so the list follows the
@@ -465,20 +481,21 @@ would let a truncated full catalog through. It is off by default so local
 `/json/stats` reports the size of Radio Browser's database (70,765 when this was
 measured — the "70,000 stations" on their site). The indexer's query keeps the
 stations that passed the last health check, are not flagged broken and stream
-over HTTPS: 51,454 at the same moment. Almost all of the gap from 70,765 to
-51,454 is plain-HTTP stations: `is_https=true` alone returns about 51,500–52,500,
+over HTTPS: 51,503 at the same moment. Almost all of the gap from 70,765 to
+51,503 is plain-HTTP stations: `is_https=true` alone returns about 51,500–52,500,
 while `lastcheckok=1` alone still returns rows past offset 65,000.
-`catalog.Filter` then drops 4,604 of those (HLS 4,381, duplicate 149, codec 40,
-playlist 34), leaving the 46,850 stations of the full catalog — 3,939 of them
+`catalog.Filter` then drops 4,599 of those (HLS 4,376, duplicate 149, codec 40,
+playlist 34), leaving the 46,904 stations of the full catalog — 3,944 of them
 (8.4 %) without a resolvable timezone, which the page skips until `-enrich` or an
-override places them. The committed default catalog is the first 2,000 of those
-46,850 by click count. The numbers drift a little every run as the pool changes.
+override places them. The committed default catalog holds 2,000 of those (see
+`catalog.Select`), never a station without a timezone, and covers every UTC
+hour of the day. The numbers drift a little every run as the pool changes.
 
 ### The full catalog, sizes and limits
 
-Measured on a full run (51,454 eligible, 46,850 kept): the full catalog is 25.0 MB
+Measured on a full run (51,503 eligible, 46,904 kept): the full catalog is 25.1 MB
 compact and 5.4 MB gzipped, about 530 B per station. The committed default
-catalog — the first 2,000 — is 1.4 MB indented and about 310 KB gzipped (its own
+catalog — 2,000 stations — is 1.4 MB indented and about 310 KB gzipped (its own
 `gzip_bytes`). GitHub Pages caps a published site at 1 GB and has a 100 GB/month
 soft bandwidth limit — about 18,500 full downloads a month, against ~320,000 for
 the default catalog. Both catalogs are kept in the browser's Cache Storage: the

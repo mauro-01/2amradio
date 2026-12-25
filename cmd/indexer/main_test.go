@@ -494,6 +494,9 @@ func TestRunWritesLimitedAndFullCatalogs(t *testing.T) {
 	if limited.Full.Unresolved != 1 {
 		t.Errorf("full.unresolved = %d, want 1 (the station from a multi-zone country)", limited.Full.Unresolved)
 	}
+	if len(limited.Full.Offsets) != 1 || limited.Full.Offsets[0].Offset != 60 || limited.Full.Offsets[0].Count != 2 {
+		t.Errorf("full.offsets = %v, want the two German stations at offset 60", limited.Full.Offsets)
+	}
 	if strings.Count(string(fullBytes), "\n") != 1 {
 		t.Error("the full catalog is not written compactly")
 	}

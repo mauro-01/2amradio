@@ -115,10 +115,11 @@ func run(args []string, stderr io.Writer) error {
 		Overrides: overrides,
 	})
 
-	// The default catalog is the most-clicked slice of the full one. When no
-	// full catalog is published the file simply has no "full" block, and the
-	// page shows no toggle.
-	cat := catalog.Limit(full, *limit)
+	// The default catalog is a slice of the full one that always has something on
+	// air: the most-clicked stations of every UTC hour first, then the rest by
+	// clicks. When no full catalog is published the file simply has no "full"
+	// block, and the page shows no chooser.
+	cat := catalog.Select(full, *limit)
 	if *fullOut != "" {
 		fullData, err := catalog.MarshalCompact(full)
 		if err != nil {
@@ -131,7 +132,7 @@ func run(args []string, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("measure full catalog: %w", err)
 		}
-		catalog.PublishFull(&cat, full, len(fullData), gzBytes, stats.Unresolved)
+		catalog.PublishFull(&cat, full, len(fullData), gzBytes, stats.Unresolved, catalog.OffsetCounts(full.Stations))
 		logf("full catalog: %d stations, %d bytes (%d gzipped) -> %s", full.Count, len(fullData), gzBytes, *fullOut)
 	}
 

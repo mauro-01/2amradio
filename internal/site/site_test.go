@@ -315,12 +315,17 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 			Unresolved int    `json:"unresolved"`
 			Bytes      int    `json:"bytes"`
 			GzipBytes  int    `json:"gzip_bytes"`
+			Offsets    []struct {
+				Offset int `json:"offset"`
+				Count  int `json:"count"`
+			} `json:"offsets"`
 		} `json:"full"`
 		Count    int `json:"count"`
 		Stations []struct {
-			ID        string `json:"id"`
-			Name      string `json:"name"`
-			StreamURL string `json:"stream_url"`
+			ID               string `json:"id"`
+			Name             string `json:"name"`
+			StreamURL        string `json:"stream_url"`
+			UTCOffsetMinutes *int   `json:"utc_offset_minutes"`
 		} `json:"stations"`
 	}
 	if err := json.Unmarshal([]byte(readFile(t, "data/catalog.json")), &doc); err != nil {
@@ -367,6 +372,45 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 		if doc.Full.Unresolved > doc.Full.Count {
 			t.Errorf("full.unresolved = %d is larger than full.count = %d", doc.Full.Unresolved, doc.Full.Count)
 		}
+		if len(doc.Full.Offsets) == 0 {
+			t.Error("full.offsets is empty: the footer needs the per-offset counts at a thin hour")
+		}
+		withOffset := 0
+		for _, entry := range doc.Full.Offsets {
+			if entry.Count < 1 {
+				t.Errorf("full.offsets has a %d-station entry at offset %d", entry.Count, entry.Offset)
+			}
+			withOffset += entry.Count
+		}
+		if want := doc.Full.Count - doc.Full.Unresolved; withOffset != want {
+			t.Errorf("full.offsets sums to %d, want %d (count minus unresolved)", withOffset, want)
+		}
+	}
+
+	// The default catalog is what most listeners see, so it must have something
+	// on air at every hour of the day and no station the page can never list.
+	sawHour := make([]bool, 24)
+	withoutZone := 0
+	for _, station := range doc.Stations {
+		if station.UTCOffsetMinutes == nil {
+			withoutZone++
+			continue
+		}
+		offset := *station.UTCOffsetMinutes
+		for h := 0; h < 24; h++ {
+			local := ((h*60+offset)%1440 + 1440) % 1440
+			if local >= 120 && local < 180 {
+				sawHour[h] = true
+			}
+		}
+	}
+	for h, ok := range sawHour {
+		if !ok {
+			t.Errorf("the default catalog has nothing on air at %02d:00 UTC: the list would be empty then", h)
+		}
+	}
+	if withoutZone > 0 {
+		t.Errorf("the default catalog holds %d station(s) without a usable timezone; Select is meant to leave them out", withoutZone)
 	}
 
 	for i, station := range doc.Stations {

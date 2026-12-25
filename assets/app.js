@@ -52,6 +52,10 @@ const CATALOG_KEY = '2amradio.catalog';
 const FAILING_FRESH_MS = 48 * 60 * 60 * 1000;
 // The rollover banner appears this many minutes before the next list change.
 const WARN_MINUTES = 5;
+// Under this many stations on air the list explains the thin hour, and offers
+// the full catalog when it has at least LOW_DENSITY_GAP more at that hour.
+const LOW_DENSITY = 40;
+const LOW_DENSITY_GAP = 10;
 // How long the "starting a fresh list" notice stays on screen.
 const NOTICE_MS = 10_000;
 
@@ -70,6 +74,7 @@ const el = {
   hiddenToggle: document.getElementById('hidden-toggle'),
   favToggle: document.getElementById('fav-toggle'),
   boundary: document.getElementById('boundary'),
+  listNote: document.getElementById('list-note'),
   notice: document.getElementById('notice'),
   empty: document.getElementById('empty'),
   catalogStatus: document.getElementById('catalog-status'),
@@ -623,6 +628,40 @@ function renderStations() {
     item.append(time, body, actions);
     el.list.append(item);
   }
+
+  renderListNote();
+}
+
+// fullInWindow counts the stations the full catalog would have on air at now:
+// the manifest carries how many stations share each UTC offset, so summing the
+// offsets that are inside their 02:00–03:00 hour right now is exact.
+function fullInWindow(info, now) {
+  if (!info || !Array.isArray(info.offsets)) return 0;
+  const minutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  let total = 0;
+  for (const entry of info.offsets) {
+    const local = (((minutes + entry.offset) % 1440) + 1440) % 1440;
+    if (inWindow(local)) total += entry.count;
+  }
+  return total;
+}
+
+// renderListNote explains a thin hour: which places are at 2 AM right now and,
+// in limited mode, how many more stations the full catalog has at this hour.
+function renderListNote() {
+  if (!catalog || favoritesOnly || onAir.length === 0 || onAir.length >= LOW_DENSITY) {
+    el.listNote.hidden = true;
+    return;
+  }
+  const places = [...new Set(onAir.map((entry) => entry.station.country).filter(Boolean))].slice(0, 3);
+  const where = places.length ? places.join(', ') : t('low_hour_places_none');
+  let text = t('low_hour', { n: onAir.length, places: where });
+  const fullHere = fullInWindow(limited && limited.full, new Date());
+  if (catalog.variant !== 'full' && fullHere >= onAir.length + LOW_DENSITY_GAP) {
+    text += ` ${t('low_hour_more', { n: fullHere - onAir.length })}`;
+  }
+  el.listNote.textContent = text;
+  el.listNote.hidden = false;
 }
 
 function play(station) {
