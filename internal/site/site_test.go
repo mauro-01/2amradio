@@ -310,10 +310,11 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 		TotalCount    int    `json:"total_count"`
 		GzipBytes     int    `json:"gzip_bytes"`
 		Full          *struct {
-			Version   string `json:"version"`
-			Count     int    `json:"count"`
-			Bytes     int    `json:"bytes"`
-			GzipBytes int    `json:"gzip_bytes"`
+			Version    string `json:"version"`
+			Count      int    `json:"count"`
+			Unresolved int    `json:"unresolved"`
+			Bytes      int    `json:"bytes"`
+			GzipBytes  int    `json:"gzip_bytes"`
 		} `json:"full"`
 		Count    int `json:"count"`
 		Stations []struct {
@@ -362,6 +363,9 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 		}
 		if doc.TotalCount != 0 && doc.Full.Count != doc.TotalCount {
 			t.Errorf("full.count = %d, total_count = %d: both describe the full catalog", doc.Full.Count, doc.TotalCount)
+		}
+		if doc.Full.Unresolved > doc.Full.Count {
+			t.Errorf("full.unresolved = %d is larger than full.count = %d", doc.Full.Unresolved, doc.Full.Count)
 		}
 	}
 

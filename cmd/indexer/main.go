@@ -131,7 +131,7 @@ func run(args []string, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("measure full catalog: %w", err)
 		}
-		catalog.PublishFull(&cat, full, len(fullData), gzBytes)
+		catalog.PublishFull(&cat, full, len(fullData), gzBytes, stats.Unresolved)
 		logf("full catalog: %d stations, %d bytes (%d gzipped) -> %s", full.Count, len(fullData), gzBytes, *fullOut)
 	}
 

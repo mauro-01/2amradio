@@ -649,6 +649,27 @@ audio {
   accent-color: var(--accent);
 }
 
+/* the catalog in use gets the same green as the station playing right now */
+
+.catalog-row {
+  align-self: stretch;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+.catalog-row.is-active {
+  background: rgba(74, 222, 128, 0.14);
+  border-color: rgba(74, 222, 128, 0.4);
+  color: var(--text);
+}
+
+.catalog-button.is-active:disabled {
+  color: #8de6a8;
+  opacity: 1;
+  border-color: rgba(74, 222, 128, 0.45);
+}
+
 @media (max-width: 30rem) {
   .station {
     grid-template-columns: 3.9rem 1fr;

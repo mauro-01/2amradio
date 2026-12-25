@@ -22,8 +22,9 @@ const (
 	VariantLimited = "limited"
 )
 
-// DefaultTTL is how long a generated catalog stays fresh.
-const DefaultTTL = 12 * time.Hour
+// DefaultTTL is how long a generated catalog stays fresh: one day, matching the
+// daily build version, so both catalogs are renewed once a day.
+const DefaultTTL = 24 * time.Hour
 
 // maxTags and maxLanguages keep metadata compact in the published catalog.
 const (
@@ -88,11 +89,15 @@ type Source struct {
 // against (the host sends the body compressed, so Content-Length describes a
 // different quantity); GzipBytes is the size a CDN actually transfers, which is
 // the number worth quoting in a data-usage warning.
+// Unresolved is how many of the full catalog's stations still have no usable
+// timezone: the footer shows that number in the chooser without downloading
+// the file.
 type FullInfo struct {
-	Version   string `json:"version"`
-	Count     int    `json:"count"`
-	Bytes     int    `json:"bytes"`
-	GzipBytes int    `json:"gzip_bytes"`
+	Version    string `json:"version"`
+	Count      int    `json:"count"`
+	Unresolved int    `json:"unresolved"`
+	Bytes      int    `json:"bytes"`
+	GzipBytes  int    `json:"gzip_bytes"`
 }
 
 // Stats summarizes a build. It is logged, not published.
@@ -234,15 +239,16 @@ func Limit(c Catalog, n int) Catalog {
 }
 
 // PublishFull records the published full catalog on a limited catalog: its
-// version (to decide whether a download is needed), its station count, the
-// uncompressed size the progress bar counts against and the compressed size the
-// listener is warned about.
-func PublishFull(limited *Catalog, full Catalog, bytes, gzipBytes int) {
+// version (to decide whether a download is needed), its station count, how many
+// of those still lack a timezone, the uncompressed size the progress bar counts
+// against and the compressed size the listener is warned about.
+func PublishFull(limited *Catalog, full Catalog, bytes, gzipBytes, unresolved int) {
 	limited.Full = &FullInfo{
-		Version:   full.Version,
-		Count:     full.Count,
-		Bytes:     bytes,
-		GzipBytes: gzipBytes,
+		Version:    full.Version,
+		Count:      full.Count,
+		Unresolved: unresolved,
+		Bytes:      bytes,
+		GzipBytes:  gzipBytes,
 	}
 }
 

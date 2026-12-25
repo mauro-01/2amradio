@@ -53,31 +53,36 @@ go vet ./...
 
 The page downloads one small file: `data/catalog.json`, the 2,000 most-clicked
 stations of the pool Radio Browser's health check accepts, with HTTPS streams in
-a browser-playable codec (~290 KB gzipped). The footer says so
-(`Limited catalog: 2,000 of 46,885 stations`), says what a page load costs
-(`The limited catalog is about 310 KB each time the page loads; the full catalog
-is about 6 MB and is refreshed once a day`), and offers
-`Load the full catalog (≈6 MB)`: that button asks for confirmation, streams
-`data/catalog-full.json` with a progress bar and a Cancel button, and can be
-turned off again at any time (`Back to the limited catalog (≈310 KB)`, instant
-and without a network call).
+a browser-playable codec (~310 KB gzipped). The footer is a chooser: both
+catalogs are listed with their size, counts and build date —
 
-- 46,885 is the full catalog: of the 51,478 stations Radio Browser reports as
+```
+Limited catalog (~310 KB): 2,000 of 46,850 stations (133 without a usable timezone), built 12/25/2026, 3:06:57 AM.
+Full catalog (~6 MB): 46,850 stations (3,939 without a usable timezone), built 12/25/2026, 3:06:57 AM.
+[ Using limited catalog ]   [ Load full catalog ]
+```
+
+— with the row in use tinted green and its button reading *Using …*.
+`Load full catalog` asks for confirmation, streams `data/catalog-full.json` with
+a progress bar and a Cancel button, and `Load limited catalog` switches back
+instantly.
+
+- Both catalogs are renewed once a day (the UTC date is the `version`), and the
+  downloaded files are kept in the browser's Cache Storage until they expire, so
+  a reload or an open tab costs no data — one download a day at most. Clearing
+  the browser data or `Clear saved data` drops that cache.
+- 46,850 is the full catalog: of the 51,454 stations Radio Browser reports as
   healthy and HTTPS, the local filter drops the HLS, playlist, unsupported-codec
   and duplicate ones.
 - The full catalog holds ~46,900 stations: ~25 MB uncompressed, ~5.4 MB gzipped.
   It comes out of the same indexer run, is published next to the default one and
   is **never committed** (`.gitignore`), so the repository stays small.
-- Both files carry the UTC date as `version`. An open tab re-checks the small
-  manifest (at most every 12 h) and re-downloads the full catalog only when that
-  version changes, so full mode costs at most one download per day.
-- The choice is a preference in this browser (`2amradio.catalog`); clearing the
-  saved data brings the limited catalog back.
-- A clone that never ran `-full-out` serves no full catalog: the toggle reports
-  that it is not published on this host and stays limited. To self-host the full
-  one, run `go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json`.
-- Without the full mode nothing changes: same file, same 12 h refresh, same
-  ~290 KB per visit.
+- The choice is a preference in this browser (`2amradio.catalog`); going back to
+  limited drops the cached ~25 MB full copy, and clearing the saved data brings
+  the limited catalog back.
+- A clone that never ran `-full-out` serves no full catalog: only the limited
+  row is shown. To self-host the full one, run
+  `go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json`.
 
 ## Deploying
 
@@ -116,9 +121,9 @@ you:
   repository activity; the catalog commits normally keep that timer fresh, and
   if the Actions tab shows the workflow disabled, **Enable workflow** is the
   whole fix;
-- scheduled runs can be delayed or dropped at busy times. The page checks the
-  manifest at least every 12 h and backs off when the catalog is stale, so a
-  missed run costs freshness, not a broken page; the next run repairs it.
+- scheduled runs can be delayed or dropped at busy times. The page keeps using
+  its cached catalog and re-checks it once a day (backing off when it is stale),
+  so a missed run costs freshness, not a broken page; the next run repairs it.
 
 `.github/dependabot.yml` opens a weekly PR when an action's pinned major version
 moves; the `pull_request` job checks it, and nothing is deployed until it is
@@ -210,10 +215,12 @@ button.
   failing is soft red, and the station playing right now is green.
 
 Your **language** lives the same way (`2amradio.lang`), and so does the
-**catalog choice** (`2amradio.catalog`). The footer's **Clear saved data** button
-wipes *all five* keys — favorites, failing marks, hidden stations, language and
-the catalog choice — after asking first; the page then falls back to the
-browser's language and to the limited catalog.
+**catalog choice** (`2amradio.catalog`). The downloaded catalogs are kept in the
+browser's Cache Storage until they expire, so reloading costs no data. The
+footer's **Clear saved data** button wipes *all five* keys — favorites, failing
+marks, hidden stations, language and the catalog choice — plus the cached
+catalogs, after asking first; the page then falls back to the browser's language
+and to the limited catalog.
 
 What this means in practice: none of it syncs between devices or browsers, a
 private window starts empty, and "Clear site data" wipes it. When self-hosting,

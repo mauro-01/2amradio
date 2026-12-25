@@ -422,8 +422,10 @@ func TestRunWritesLimitedAndFullCatalogs(t *testing.T) {
 			Clicks:      clicks,
 		}
 	}
+	low := station("uuid-low", "Low FM", 1)
+	low.CountryCode = "RU" // multi-zone country, no state: stays unresolved
 	server := fakeMirror(t, []radiobrowser.Station{
-		station("uuid-low", "Low FM", 1),
+		low,
 		station("uuid-top", "Top FM", 100),
 		station("uuid-mid", "Mid FM", 50),
 	})
@@ -488,6 +490,9 @@ func TestRunWritesLimitedAndFullCatalogs(t *testing.T) {
 	}
 	if limited.Full.GzipBytes <= 0 || limited.Full.GzipBytes >= limited.Full.Bytes {
 		t.Errorf("full.gzip_bytes = %d, want between 1 and the uncompressed %d", limited.Full.GzipBytes, limited.Full.Bytes)
+	}
+	if limited.Full.Unresolved != 1 {
+		t.Errorf("full.unresolved = %d, want 1 (the station from a multi-zone country)", limited.Full.Unresolved)
 	}
 	if strings.Count(string(fullBytes), "\n") != 1 {
 		t.Error("the full catalog is not written compactly")

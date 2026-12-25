@@ -19,6 +19,9 @@ import {
 // next to it and is only fetched when the listener asks for it.
 const CATALOG_URL = 'data/catalog.json';
 const FULL_CATALOG_URL = 'data/catalog-full.json';
+// Both catalogs are kept in the browser's Cache Storage until they expire, so a
+// reload costs no data; the bucket is dropped with the rest of the saved data.
+const CATALOG_CACHE = '2amradio-catalogs-v1';
 // A station is listed only while its own local time is inside the 02:00–03:00
 // hour: 01:46 is too early, 03:00 is already over.
 const WINDOW_START_MINUTES = 2 * 60;
@@ -29,8 +32,8 @@ const TICK_MS = 30_000;
 const MIN_REFRESH_MS = 60_000;
 const RETRY_MS = 60_000;
 // The catalog is checked at least this often even when its expires_at is
-// further away, so a newer build cannot stay unnoticed for a whole day.
-const MAX_REFRESH_MS = 12 * 60 * 60 * 1000;
+// further away. Both catalogs are renewed once a day, so the cap is a day too.
+const MAX_REFRESH_MS = 24 * 60 * 60 * 1000;
 // Backoff for a catalog whose expires_at has already passed (a dropped rebuild):
 // retrying every minute would turn a stale catalog into a download loop.
 const STALE_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
@@ -69,13 +72,13 @@ const el = {
   boundary: document.getElementById('boundary'),
   notice: document.getElementById('notice'),
   empty: document.getElementById('empty'),
-  meta: document.getElementById('catalog-meta'),
-  catalogScope: document.getElementById('catalog-scope'),
   catalogStatus: document.getElementById('catalog-status'),
   catalogProgress: document.getElementById('catalog-progress'),
-  catalogToggle: document.getElementById('catalog-toggle'),
+  catalogRowLimited: document.getElementById('catalog-row-limited'),
+  catalogRowFull: document.getElementById('catalog-row-full'),
+  catalogToggleLimited: document.getElementById('catalog-toggle-limited'),
+  catalogToggleFull: document.getElementById('catalog-toggle-full'),
   catalogCancel: document.getElementById('catalog-cancel'),
-  catalogHint: document.getElementById('catalog-hint'),
   storageCounts: document.getElementById('storage-counts'),
   clearStorage: document.getElementById('clear-storage'),
   lang: document.getElementById('lang'),
@@ -648,35 +651,6 @@ function playNext() {
 
 function updateMeta() {
   if (!catalog) return;
-  let withZone = 0;
-  for (const station of catalog.stations) {
-    if (station.timezone || typeof station.utc_offset_minutes === 'number') withZone++;
-  }
-  const built = catalog.generated_at
-    ? t('catalog_meta_built', {
-        date: new Date(catalog.generated_at).toLocaleString(language()),
-      })
-    : '';
-  const skipped = catalog.stations.length - withZone;
-  const total = catalog.total_count || catalog.stations.length;
-  // Counts read better in the page's own number format: 46,864 vs 46864.
-  const num = (value) => value.toLocaleString(language());
-  const scope =
-    catalog.variant === 'full'
-      ? t('catalog_full', { n: num(catalog.stations.length) })
-      : catalog.variant === 'limited'
-        ? t('catalog_limited', { n: num(catalog.stations.length), total: num(total) })
-        : t('catalog_meta', { n: num(catalog.stations.length) });
-  const age = catalog.generated_at
-    ? Math.round((Date.now() - Date.parse(catalog.generated_at)) / 3_600_000)
-    : 0;
-  const old = catalogExpired(catalog) && age > 0 ? t('catalog_old', { n: Math.max(1, age) }) : '';
-  el.meta.textContent =
-    scope +
-    (skipped ? t('catalog_meta_skipped', { n: num(skipped) }) : '') +
-    built +
-    old;
-
   el.storageCounts.textContent = t('stored_counts', {
     favorites: t('count_favorites', { n: favorites.size }),
     failing: t('count_failing', { n: failing.size }),
@@ -763,8 +737,8 @@ function catalogExpired(cat, now = Date.now()) {
   return !Number.isFinite(expires) || now >= expires;
 }
 
-// scheduleRefresh drives the next manifest check. It is capped at
-// MAX_REFRESH_MS so a newer build is noticed within half a day, and it backs
+// scheduleRefresh drives the next manifest check. A stored catalog is reused
+// until its expires_at, so an open tab checks once a day, and the check backs
 // off when the manifest is already expired: a missed rebuild must not turn an
 // open tab into a download loop.
 function scheduleRefresh() {
@@ -793,16 +767,89 @@ function useCatalog(next) {
   }
 }
 
-// fetchCatalog downloads one catalog file. With onProgress it streams the body
-// and reports the decompressed byte count, which is what the manifest's byte
-// size describes: the host compresses the response, so Content-Length could not
-// be used for an honest progress bar.
+// --- stored catalogs ------------------------------------------------------
+
+// openCatalogCache returns the Cache Storage bucket holding the catalogs, or
+// null when the browser has none (insecure origin, private window, an old
+// browser): every caller then falls back to the network. Failures are swallowed
+// on purpose: caching is an optimisation, never a reason for the page to break.
+async function openCatalogCache() {
+  try {
+    if (typeof caches === 'undefined') return null;
+    return await caches.open(CATALOG_CACHE);
+  } catch (err) {
+    return null;
+  }
+}
+
+// storedCatalog returns the catalog cached in this browser for url, or null.
+async function storedCatalog(url) {
+  const cache = await openCatalogCache();
+  if (!cache) return null;
+  try {
+    const hit = await cache.match(url);
+    if (!hit) return null;
+    const data = await hit.json();
+    return data && Array.isArray(data.stations) ? data : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+// storeCatalog keeps a downloaded catalog in this browser so the next page load
+// does not download it again.
+async function storeCatalog(url, body) {
+  const cache = await openCatalogCache();
+  if (!cache) return;
+  try {
+    await cache.put(url, new Response(body, { headers: { 'content-type': 'application/json' } }));
+  } catch (err) {
+    // Quota exceeded or storage blocked: the catalog still works for this page.
+  }
+}
+
+// dropStoredCatalog removes one cached catalog, so going back to the limited
+// one frees the ~25 MB full copy in the browser.
+async function dropStoredCatalog(url) {
+  const cache = await openCatalogCache();
+  if (!cache) return;
+  try {
+    await cache.delete(url);
+  } catch (err) {
+    // Nothing to reclaim.
+  }
+}
+
+// hasStoredCatalogs reports whether this browser holds cached catalogs, so
+// "Clear saved data" still has something to do when only the cache is filled.
+async function hasStoredCatalogs() {
+  try {
+    return typeof caches !== 'undefined' && (await caches.has(CATALOG_CACHE));
+  } catch (err) {
+    return false;
+  }
+}
+
+// clearStoredCatalogs drops the whole bucket; "Clear saved data" calls it.
+async function clearStoredCatalogs() {
+  try {
+    if (typeof caches !== 'undefined') await caches.delete(CATALOG_CACHE);
+  } catch (err) {
+    // Nothing was cached then.
+  }
+}
+
+// fetchCatalog downloads one catalog file and returns the parsed data plus the
+// body text, which is what goes into the browser cache. With onProgress it
+// streams the body and reports the decompressed byte count, which is what the
+// manifest's byte size describes: the host compresses the response, so
+// Content-Length could not be used for an honest progress bar.
 async function fetchCatalog(url, options = {}) {
   const { onProgress, totalBytes = 0, signal } = options;
   const response = await fetch(url, { cache: 'no-store', signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-  let data;
+  let body;
   if (onProgress && response.body && totalBytes > 0) {
     const reader = response.body.getReader();
     const chunks = [];
@@ -820,35 +867,49 @@ async function fetchCatalog(url, options = {}) {
       buffer.set(chunk, offset);
       offset += chunk.length;
     }
-    data = JSON.parse(new TextDecoder('utf-8').decode(buffer));
+    body = new TextDecoder('utf-8').decode(buffer);
   } else {
-    data = await response.json();
+    body = await response.text();
   }
+  const data = JSON.parse(body);
   if (!data || !Array.isArray(data.stations)) throw new Error('unexpected catalog shape');
-  return data;
+  return { data, body };
 }
 
-// loadCatalog refreshes the manifest (data/catalog.json) and, in full mode,
-// the full catalog whenever the manifest announces a different version.
+// loadCatalog refreshes the manifest (data/catalog.json). A copy cached in this
+// browser is reused until it expires, so reloading the page costs no data; once
+// expired — or with nothing cached — it is fetched and stored. When the fetch
+// fails, a stale cached copy is still served (marked as old) rather than
+// leaving the page empty.
 async function loadCatalog() {
-  try {
-    const data = await fetchCatalog(CATALOG_URL);
-    limited = data;
-    if (limited.expires_at === lastExpiresAt && catalogExpired(limited)) staleChecks += 1;
-    else staleChecks = 0;
-    lastExpiresAt = limited.expires_at || '';
-
-    const wantsFull = catalogMode === 'full' && Boolean(limited.full);
-    const needsFull = wantsFull && (!full || full.version !== limited.full.version);
-    useCatalog(wantsFull && !needsFull ? full : limited);
-    tick();
-    scheduleRefresh();
-    if (needsFull) await loadFullCatalog();
-  } catch (err) {
-    el.meta.textContent = t('catalog_error', { error: err.message });
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(loadCatalog, RETRY_MS);
+  const stored = await storedCatalog(CATALOG_URL);
+  let data = stored;
+  if (!stored || catalogExpired(stored)) {
+    try {
+      const fresh = await fetchCatalog(CATALOG_URL);
+      data = fresh.data;
+      storeCatalog(CATALOG_URL, fresh.body);
+    } catch (err) {
+      if (!stored) {
+        setCatalogStatus(t('catalog_error', { error: err.message }));
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(loadCatalog, RETRY_MS);
+        return;
+      }
+    }
   }
+  limited = data;
+  if (limited.expires_at === lastExpiresAt && catalogExpired(limited)) staleChecks += 1;
+  else staleChecks = 0;
+  lastExpiresAt = limited.expires_at || '';
+  if (!fullDownload) setCatalogStatus('');
+
+  const wantsFull = catalogMode === 'full' && Boolean(limited.full);
+  const needsFull = wantsFull && (!full || full.version !== limited.full.version);
+  useCatalog(wantsFull && !needsFull ? full : limited);
+  tick();
+  scheduleRefresh();
+  if (needsFull) await loadFullCatalog();
 }
 
 // storedCatalogMode returns 'full' only when the listener opted in; anything
@@ -878,18 +939,10 @@ function saveCatalogMode(mode) {
   }
 }
 
-// setCatalogStatus shows one line under the station count, or clears it.
+// setCatalogStatus shows one line of status text, or clears it.
 function setCatalogStatus(text) {
   el.catalogStatus.textContent = text;
   el.catalogStatus.hidden = !text;
-  syncCatalogScope();
-}
-
-// syncCatalogScope hides the whole block when it has nothing to show, so the
-// footer keeps its shape on hosts that publish no full catalog.
-function syncCatalogScope() {
-  el.catalogScope.hidden =
-    el.catalogToggle.hidden && el.catalogCancel.hidden && el.catalogStatus.hidden && el.catalogHint.hidden;
 }
 
 // renderProgress drives the bar and the "x of y MB" line while the full catalog
@@ -903,63 +956,154 @@ function renderProgress(read, total) {
 
 // fullSizeMB is the size quoted to the listener: the compressed size (what a CDN
 // actually transfers) when the manifest has it, else the uncompressed one,
-// rounded up to whole megabytes.
+// rounded up to whole megabytes. 0 means unknown.
 function fullSizeMB(info) {
   const bytes = (info && (info.gzip_bytes || info.bytes)) || 0;
-  return Math.max(1, Math.ceil(bytes / 1_000_000));
+  return bytes > 0 ? Math.ceil(bytes / 1_000_000) : 0;
 }
 
-// catalogKB is the compressed size of a catalog rounded to 10 KB: the number the
-// footer quotes for the default catalog, whose own bytes are in the manifest.
+// catalogKB is the compressed size of the default catalog rounded to 10 KB: the
+// manifest records its own gzip_bytes. 0 means unknown.
 function catalogKB(cat) {
   const bytes = (cat && cat.gzip_bytes) || 0;
-  return Math.max(1, Math.round(bytes / 10_000)) * 10;
+  return bytes > 0 ? Math.max(1, Math.round(bytes / 10_000)) * 10 : 0;
 }
 
-// renderCatalogScope drives the limited/full control: the button label, the
-// hint line with what each mode costs, the progress bar while a download is
-// streaming, and the Cancel button.
+// countSkipped counts the stations the page cannot place in time.
+function countSkipped(stations) {
+  let skipped = 0;
+  for (const station of stations) {
+    if (!station.timezone && typeof station.utc_offset_minutes !== 'number') skipped += 1;
+  }
+  return skipped;
+}
+
+// builtSuffix renders ", built <date>." for a catalog.
+function builtSuffix(iso) {
+  return iso ? t('catalog_meta_built', { date: new Date(iso).toLocaleString(language()) }) : '';
+}
+
+// oldSuffix notes how stale a catalog past its expires_at is.
+function oldSuffix(cat) {
+  if (!cat || !cat.generated_at || !catalogExpired(cat)) return '';
+  const hours = Math.round((Date.now() - Date.parse(cat.generated_at)) / 3_600_000);
+  return hours > 0 ? t('catalog_old', { n: hours }) : '';
+}
+
+// limitedLine is the default catalog's row in the footer chooser: size, counts,
+// skipped stations and build date, all read from the manifest.
+function limitedLine(man, active) {
+  const num = (value) => value.toLocaleString(language());
+  const total = man.total_count || man.stations.length;
+  const kb = catalogKB(man);
+  const skipped = countSkipped(man.stations);
+  return (
+    t('catalog_limited', {
+      size: kb ? t('catalog_size_kb', { kb }) : '',
+      n: num(man.stations.length),
+      total: num(total),
+    }) +
+    (skipped ? t('catalog_meta_skipped', { n: num(skipped) }) : '') +
+    builtSuffix(man.generated_at) +
+    (active ? oldSuffix(man) : '')
+  );
+}
+
+// fullLine is the full catalog's row: the manifest carries everything it needs
+// (size, station count, unresolved count), so nothing has to be downloaded to
+// show it.
+function fullLine(man, active) {
+  const info = man.full;
+  const num = (value) => value.toLocaleString(language());
+  const mb = fullSizeMB(info);
+  const skipped = typeof info.unresolved === 'number' ? info.unresolved : 0;
+  return (
+    t('catalog_full', { size: mb ? t('catalog_size_mb', { mb }) : '', n: num(info.count) }) +
+    (skipped ? t('catalog_meta_skipped', { n: num(skipped) }) : '') +
+    builtSuffix(man.generated_at) +
+    (active ? oldSuffix(full) : '')
+  );
+}
+
+// renderCatalogScope drives the footer chooser: the row of the catalog in use is
+// highlighted and its button reads "Using …", the other one offers to load it.
+// While the full catalog streams, the buttons give way to the progress bar and
+// the Cancel button.
 function renderCatalogScope() {
   const info = limited && limited.full;
   const inFull = Boolean(catalog && catalog.variant === 'full');
   const busy = Boolean(fullDownload);
-  const kb = catalogKB(limited);
-  const mb = fullSizeMB(info);
 
+  el.catalogRowLimited.hidden = !limited;
+  el.catalogRowFull.hidden = !info;
   el.catalogProgress.hidden = !busy;
   el.catalogCancel.hidden = !busy;
   el.catalogCancel.textContent = t('full_cancel');
-  el.catalogToggle.disabled = busy;
 
-  if (busy) {
-    el.catalogToggle.hidden = true;
-    el.catalogHint.hidden = true;
-  } else if (inFull) {
-    el.catalogToggle.hidden = false;
-    el.catalogToggle.textContent = t('full_back', { kb });
-    el.catalogHint.textContent = t('catalog_hint_full', { mb });
-    el.catalogHint.hidden = false;
-  } else {
-    el.catalogToggle.hidden = !info;
-    el.catalogHint.hidden = !info;
-    if (info) {
-      el.catalogToggle.textContent = t('full_load', { mb });
-      el.catalogHint.textContent = t('catalog_hint_limited', { kb, mb });
-    }
+  if (limited) {
+    el.catalogRowLimited.textContent = limitedLine(limited, !inFull);
+    el.catalogRowLimited.classList.toggle('is-active', !inFull);
+    el.catalogRowLimited.setAttribute('aria-current', !inFull ? 'true' : 'false');
   }
-  syncCatalogScope();
+  if (info) {
+    el.catalogRowFull.textContent = fullLine(limited, inFull);
+    el.catalogRowFull.classList.toggle('is-active', inFull);
+    el.catalogRowFull.setAttribute('aria-current', inFull ? 'true' : 'false');
+  }
+
+  const showActions = Boolean(info) && !busy;
+  el.catalogToggleLimited.hidden = !showActions;
+  el.catalogToggleFull.hidden = !showActions;
+  if (!showActions) return;
+
+  el.catalogToggleLimited.disabled = !inFull;
+  el.catalogToggleLimited.classList.toggle('is-active', !inFull);
+  el.catalogToggleLimited.textContent = inFull ? t('limited_load') : t('limited_using');
+
+  el.catalogToggleFull.disabled = inFull;
+  el.catalogToggleFull.classList.toggle('is-active', inFull);
+  el.catalogToggleFull.textContent = inFull ? t('full_using') : t('full_load');
 }
 
-// loadFullCatalog streams the full catalog with a progress bar. The manifest
-// decides whether it is needed: a version already held is never fetched again,
-// so an open tab downloads it at most once per published version.
-async function loadFullCatalog() {
+// activateFull makes a loaded full catalog the active one and remembers the
+// choice.
+function activateFull(data) {
+  full = data;
+  catalogMode = 'full';
+  saveCatalogMode('full');
+  setCatalogStatus('');
+  useCatalog(full);
+  tick();
+  scheduleRefresh();
+  renderCatalogScope();
+}
+
+// loadFullCatalog switches to the full catalog without downloading anything when
+// an unexpired copy is already in memory or in this browser's cache, and
+// otherwise streams it with a progress bar. With confirm it asks first, which is
+// what the button does: a copy already held needs no warning.
+async function loadFullCatalog(options = {}) {
   if (fullDownload) return;
   const info = limited && limited.full;
   if (!info) {
     setCatalogStatus(t('full_unavailable'));
     return;
   }
+
+  if (full && full.version === info.version) {
+    activateFull(full);
+    return;
+  }
+  const stored = await storedCatalog(FULL_CATALOG_URL);
+  if (stored && stored.version === info.version) {
+    activateFull(stored);
+    return;
+  }
+
+  if (options.confirm && !window.confirm(t('full_load_confirm', { mb: fullSizeMB(info) }))) {
+    return;
+  }
+
   const controller = new AbortController();
   fullDownload = controller;
   el.catalogProgress.max = info.bytes || 1;
@@ -967,18 +1111,13 @@ async function loadFullCatalog() {
   renderCatalogScope();
   setCatalogStatus(t('full_loading'));
   try {
-    const data = await fetchCatalog(FULL_CATALOG_URL, {
+    const fresh = await fetchCatalog(FULL_CATALOG_URL, {
       signal: controller.signal,
       totalBytes: info.bytes || 0,
       onProgress: renderProgress,
     });
-    full = data;
-    catalogMode = 'full';
-    saveCatalogMode('full');
-    setCatalogStatus('');
-    useCatalog(full);
-    tick();
-    scheduleRefresh();
+    storeCatalog(FULL_CATALOG_URL, fresh.body);
+    activateFull(fresh.data);
   } catch (err) {
     if (err && err.name === 'AbortError') {
       setCatalogStatus('');
@@ -993,8 +1132,9 @@ async function loadFullCatalog() {
   }
 }
 
-// useLimitedCatalog is the way back: instant, no network, and the opt-in is
-// forgotten.
+// useLimitedCatalog is the way back: instant, no network, the opt-in is
+// forgotten and the cached full copy is dropped so the browser gets the space
+// back.
 function useLimitedCatalog() {
   catalogMode = 'limited';
   saveCatalogMode('limited');
@@ -1002,6 +1142,7 @@ function useLimitedCatalog() {
   useCatalog(limited);
   tick();
   scheduleRefresh();
+  dropStoredCatalog(FULL_CATALOG_URL);
 }
 
 // --- language -------------------------------------------------------------
@@ -1168,30 +1309,15 @@ el.favToggle.addEventListener('click', () => {
   tick();
 });
 
-el.catalogToggle.addEventListener('click', () => {
+el.catalogToggleLimited.addEventListener('click', () => {
   if (fullDownload) return;
-  if (catalog && catalog.variant === 'full') {
-    useLimitedCatalog();
-    return;
-  }
-  const info = limited && limited.full;
-  if (!info) {
-    setCatalogStatus(t('full_unavailable'));
-    return;
-  }
-  // Already downloaded this version in this tab: switch without asking or
-  // fetching again.
-  if (full && full.version === info.version) {
-    catalogMode = 'full';
-    saveCatalogMode('full');
-    setCatalogStatus('');
-    useCatalog(full);
-    tick();
-    scheduleRefresh();
-    return;
-  }
-  if (!window.confirm(t('full_load_confirm', { mb: fullSizeMB(info) }))) return;
-  loadFullCatalog();
+  if (catalog && catalog.variant === 'full') useLimitedCatalog();
+});
+
+el.catalogToggleFull.addEventListener('click', () => {
+  if (fullDownload) return;
+  if (catalog && catalog.variant === 'full') return; // already using it
+  loadFullCatalog({ confirm: true });
 });
 
 el.catalogCancel.addEventListener('click', () => {
@@ -1217,8 +1343,9 @@ el.nowFav.addEventListener('click', () => {
   if (current) toggleFavorite(current.station.id);
 });
 
-// clearEverything removes every key this page writes: the three station lists,
-// the language preference and the catalog choice.
+// clearEverything removes everything this page keeps in the browser: the three
+// station lists, the language preference, the catalog choice and the catalogs
+// held in Cache Storage for offline/slow reloads.
 function clearEverything() {
   favorites = new Map();
   failing = new Map();
@@ -1234,6 +1361,7 @@ function clearEverything() {
   } catch (err) {
     // Blocked storage: the in-memory state above is still cleared for this page.
   }
+  clearStoredCatalogs();
   setLanguage(detectLanguage(navigator.languages ?? [navigator.language]));
   applyLanguage();
   useCatalog(limited);
@@ -1243,14 +1371,14 @@ function clearEverything() {
   scheduleRefresh();
 }
 
-el.clearStorage.addEventListener('click', () => {
-  const nothingStored =
+el.clearStorage.addEventListener('click', async () => {
+  const nothingLocal =
     favorites.size === 0 &&
     failing.size === 0 &&
     hidden.size === 0 &&
     storedLanguage() === null &&
     catalogMode !== 'full';
-  if (nothingStored) return;
+  if (nothingLocal && !(await hasStoredCatalogs())) return;
   if (!window.confirm(t('confirm_clear'))) return;
   clearEverything();
 });

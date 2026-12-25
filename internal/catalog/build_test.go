@@ -96,15 +96,16 @@ func TestPublishFullRecordsSizeAndVersion(t *testing.T) {
 	full, _ := Build(buildFixture(), BuildOptions{Now: testNow, TTL: 12 * time.Hour})
 	limited := Limit(full, 1)
 
-	PublishFull(&limited, full, 2_500_000, 400_000)
+	PublishFull(&limited, full, 2_500_000, 400_000, 1)
 	if limited.Full == nil {
 		t.Fatal("Full = nil, want the published full catalog record")
 	}
 	want := FullInfo{
-		Version:   full.Version,
-		Count:     3,
-		Bytes:     2_500_000,
-		GzipBytes: 400_000,
+		Version:    full.Version,
+		Count:      3,
+		Unresolved: 1,
+		Bytes:      2_500_000,
+		GzipBytes:  400_000,
 	}
 	if *limited.Full != want {
 		t.Errorf("Full = %+v, want %+v", *limited.Full, want)
@@ -186,8 +187,8 @@ func TestBuildNormalizesTimestampsToUTC(t *testing.T) {
 
 func TestBuildDefaultsTTL(t *testing.T) {
 	cat, _ := Build(buildFixture(), BuildOptions{Now: testNow})
-	if cat.ExpiresAt != "2026-01-16T00:00:00Z" {
-		t.Errorf("ExpiresAt = %q, want now + DefaultTTL (12h)", cat.ExpiresAt)
+	if cat.ExpiresAt != "2026-01-16T12:00:00Z" {
+		t.Errorf("ExpiresAt = %q, want now + DefaultTTL (24h)", cat.ExpiresAt)
 	}
 }
 

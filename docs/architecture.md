@@ -128,7 +128,7 @@ Entries come from two places:
 
 Offsets are computed at `generated_at`; `utc_offset_minutes` / `utc_offset` are
 conveniences and `timezone` stays authoritative, so a client that can use
-`Intl.DateTimeFormat` should prefer it. With a 12 h TTL, a DST transition can
+`Intl.DateTimeFormat` should prefer it. With a 24 h TTL, a DST transition can
 only be off inside one catalog lifetime.
 
 ## catalog.json
@@ -142,7 +142,7 @@ only be off inside one catalog lifetime.
   "variant": "limited",
   "version": "2026-12-24",
   "total_count": 46210,
-  "full": { "version": "2026-12-24", "count": 46210, "bytes": 25039636, "gzip_bytes": 5278230 },
+  "full": { "version": "2026-12-24", "count": 46210, "unresolved": 3941, "bytes": 25039636, "gzip_bytes": 5278230 },
   "gzip_bytes": 297196,
   "count": 2000,
   "stations": [
@@ -184,12 +184,13 @@ Notes:
 - `variant` is `"limited"` for `data/catalog.json` and `"full"` for
   `data/catalog-full.json`; `total_count` is the size of the full catalog.
   `full` is present only when the run used `-full-out` and tells the page what
-  the toggle would download: the same daily `version`, the station count, the
+  the other catalog would cost: the same daily `version`, the station count,
+  how many of those stations still have no usable timezone (`unresolved`), the
   uncompressed `bytes` the progress bar counts against (the host compresses the
   body, so `Content-Length` describes a different quantity) and the
   `gzip_bytes` the listener is warned about, because that is what a CDN
   transfers. A catalog built without `-full-out` has no `full` block, and the
-  page offers no toggle.
+  page offers no chooser.
 - `data/catalog-full.json` is the same envelope with `variant: "full"` and every
   station, written compactly. The full pool is ~25 MB against ~1.4 MB for the
   default catalog, so it is published by CI but never committed (`.gitignore`,
@@ -208,7 +209,7 @@ Notes:
 | `-overrides` | `data/location_overrides.json` | persisted location facts |
 | `-limit` | `2000` | stations the default catalog keeps (with `-full-out`; otherwise the fetch cap) |
 | `-pagesize` | `500` | stations per API page |
-| `-ttl` | `12h` | freshness window for `expires_at` |
+| `-ttl` | `24h` | freshness window for `expires_at` (one day, like `version`) |
 | `-timeout` | `90s` | overall budget (`20m` with `-full-out`) |
 | `-api` | – | explicit mirrors, skips discovery |
 | `-discover` | `true` | ask the API for the current mirror list |
@@ -290,11 +291,20 @@ Rules:
   origin: clearing site data, another browser/device, a private window or a
   different address (`localhost` vs `127.0.0.1`) all start empty.
 
+Besides those keys, the downloaded catalogs live in a Cache Storage bucket
+(`2amradio-catalogs-v1`): reloading the page reuses them until they expire, so
+it costs no data, and `Clear saved data` drops the bucket along with the keys.
+Going back to the limited catalog deletes the cached ~25 MB full copy. Cache
+Storage is missing in insecure origins and tiny in private windows; every call
+is wrapped, and the page then fetches as it did before caching existed.
+
 Why local only: a shared flag needs a writable store, and the only free ones in
 a static setup are a git file plus issues (which drift, duplicate and go stale)
 or a third-party service. Neither is worth it for "this stream is not working
 for me": `localStorage` is immediate, private and survives reloads, and the
-static host never sees it.
+static host never sees it. The catalogs themselves sit in Cache Storage for the
+same reason: it is the browser's own store, never a server, and it is dropped
+with the rest of the saved data.
 
 ## Portability guarantees
 
@@ -310,6 +320,9 @@ Enforced by `internal/site/site_test.go`:
   paths `data/catalog.json` and `data/catalog-full.json`;
 - `data/catalog-full.json` is listed in `.gitignore`, so the ~25 MB full catalog
   can never be committed by accident;
+- caching is an optimisation: where Cache Storage is missing (insecure origin,
+  private window) the page fetches both catalogs exactly as it did before, the
+  chooser still works, and `Clear saved data` simply finds nothing cached to drop;
 - `assets/styles.css` has no `@import` or remote `url(...)`;
 - `assets/logo.png` and `assets/favicon.png` are local PNGs under 200 KB and the
   header references them relatively;
@@ -344,23 +357,31 @@ HTML/CSS/JS, no build step, no dependencies:
   so no URL literal lives in the script; the language defaults to
   `navigator.languages`, an explicit choice is stored and wins, and
   `<html lang>` is updated so screen readers follow it;
-- fetches `data/catalog.json` (the manifest, ~290 KB) with `cache: 'no-store'`;
-  the footer's `Load the full catalog (≈N MB)` asks for confirmation and then
-  streams `data/catalog-full.json` with a `<progress>` bar — counting
-  decompressed bytes against `full.bytes`, because the host sends the body
-  compressed — plus a `Cancel` button that aborts the request, remembers the
-  opt-in in `2amradio.catalog`, and offers `Back to the limited catalog`, which
-  switches back instantly with no network call (the full copy stays in memory
-  until the tab is reloaded); a host without the full file answers 404, shows
-  "not published on this host" and stays limited;
-- re-downloads the full catalog only when the manifest's `full.version` differs
-  from the copy already in memory, so an open tab pays for it at most once per
-  published day;
-- the footer quotes what each mode costs (`catalog_hint_limited` /
-  `catalog_hint_full`, with the sizes from `gzip_bytes` and `full.gzip_bytes`,
-  rounded to 10 KB / whole MB) and keeps the size on the way back
-  (`Back to the limited catalog (≈310 KB)`); station counts in the catalog lines
-  are formatted with the page's own number locale;
+- keeps the downloaded catalogs in this browser's Cache Storage so a reload
+  costs no data: `data/catalog.json` (the manifest) is reused while its
+  `expires_at` is in the future and fetched again once it has expired — once a
+  day — and the full catalog is reused while the manifest's `full.version`
+  matches the cached copy; when the network fails a stale cached copy is still
+  served, marked `(catalog is N h old)`; without Cache Storage (insecure origin,
+  private window) every call falls back to the network;
+- the footer is a chooser of two rows: the limited one (`catalog_limited`, size
+  from its own `gzip_bytes` rounded to 10 KB, stations without a timezone counted
+  client-side) and the full one (`catalog_full`, size from `full.gzip_bytes`
+  rounded up to whole MB, skipped count from `full.unresolved`), each with its
+  build date; the row in use is tinted green (`is-active`, `aria-current="true"`)
+  and its button reads `Using limited catalog` / `Using full catalog` (disabled),
+  while the other offers `Load limited catalog` / `Load full catalog` — station
+  counts use the page's own number locale;
+- `Load full catalog` needs no confirmation when that version is already in
+  memory or in the cache, otherwise it asks (`full_load_confirm`) and streams
+  `data/catalog-full.json` with a `<progress>` bar — counting decompressed bytes
+  against `full.bytes`, because the host sends the body compressed — plus a
+  `Cancel` button that aborts the request; the buttons give way to the bar while
+  it streams; a host without the full file answers 404, shows "not published on
+  this host" and stays limited;
+- going back to the limited catalog is instant and offline (the full copy stays
+  in memory for the tab), drops the cached full copy to give the space back, and
+  forgets the `2amradio.catalog` opt-in;
 - computes each station's local time from its IANA `timezone` with
   `Intl.DateTimeFormat` (one cached formatter per zone), falling back to
   `utc_offset_minutes` when the browser does not know the zone; the local time is
@@ -387,14 +408,14 @@ HTML/CSS/JS, no build step, no dependencies:
   station the session rolls over (audio stops, player closes, fresh list) — see
   *Rollover at 03:00*;
 - lets a listener star a station as a **favorite**, mark it **Failing**, retry
-  it, **Hide** it, filter to `★ only`, and clear *everything* (all four keys)
-  from the footer's "Where is my data stored?" block — all `localStorage`, see
-  *Local state*; the footer ends with a link to the source on GitHub;
-- refreshes the manifest when `expires_at` passes, capped at 12 h so a newer
-  build cannot hide for a whole day, backs off (`1 min → 5 min → 15 min → 60 min`)
-  when the published catalog is already expired instead of re-fetching every
-  minute, and reloads on tab focus only when it is stale; it never assumes a
-  cron minute;
+  it, **Hide** it, filter to `★ only`, and clear *everything* (the five keys and
+  the cached catalogs) from the footer's "Where is my data stored?" block — all
+  `localStorage` and Cache Storage, see *Local state*; the footer ends with a link
+  to the source on GitHub;
+- refreshes the manifest when `expires_at` passes (once a day, capped at 24 h),
+  backs off (`1 min → 5 min → 15 min → 60 min`) when the published catalog is
+  already expired instead of re-fetching every minute, and reloads on tab focus
+  only when it is stale; it never assumes a cron minute;
 - skips stations that carry neither `timezone` nor `utc_offset_minutes` and
   says how many were skipped in the footer.
 
@@ -444,26 +465,27 @@ would let a truncated full catalog through. It is off by default so local
 `/json/stats` reports the size of Radio Browser's database (70,765 when this was
 measured — the "70,000 stations" on their site). The indexer's query keeps the
 stations that passed the last health check, are not flagged broken and stream
-over HTTPS: 51,478 at the same moment. Almost all of the gap from 70,765 to
-51,478 is plain-HTTP stations: `is_https=true` alone returns about 51,500–52,500,
+over HTTPS: 51,454 at the same moment. Almost all of the gap from 70,765 to
+51,454 is plain-HTTP stations: `is_https=true` alone returns about 51,500–52,500,
 while `lastcheckok=1` alone still returns rows past offset 65,000.
-`catalog.Filter` then drops 4,593 of those (HLS 4,370, duplicate 149, codec 40,
-playlist 34), leaving the 46,885 stations of the full catalog — 3,941 of them
+`catalog.Filter` then drops 4,604 of those (HLS 4,381, duplicate 149, codec 40,
+playlist 34), leaving the 46,850 stations of the full catalog — 3,939 of them
 (8.4 %) without a resolvable timezone, which the page skips until `-enrich` or an
 override places them. The committed default catalog is the first 2,000 of those
-46,885 by click count. The numbers drift a little every run as the pool changes.
+46,850 by click count. The numbers drift a little every run as the pool changes.
 
 ### The full catalog, sizes and limits
 
-Measured on a full run (51,478 eligible, 46,885 kept): the full catalog is 25.1 MB
+Measured on a full run (51,454 eligible, 46,850 kept): the full catalog is 25.0 MB
 compact and 5.4 MB gzipped, about 530 B per station. The committed default
 catalog — the first 2,000 — is 1.4 MB indented and about 310 KB gzipped (its own
 `gzip_bytes`). GitHub Pages caps a published site at 1 GB and has a 100 GB/month
 soft bandwidth limit — about 18,500 full downloads a month, against ~320,000 for
-the default catalog. The page asks before fetching the full file and fetches it
-only once per published daily version, so a tab left open costs at most one
-download per day; on a metered connection the default catalog stays ~310 KB as
-before.
+the default catalog. Both catalogs are kept in the browser's Cache Storage: the
+manifest is fetched once a day and the full file, after a confirmation, only when
+the published daily `version` is not the one held, so a reload costs no data and
+a tab left open re-downloads at most once a day; on a metered connection the
+default catalog stays ~310 KB as before.
 
 The cron runs twice a day and both catalogs carry the UTC date as `version`: the
 midnight run publishes the new day, the noon run is the retry window and keeps

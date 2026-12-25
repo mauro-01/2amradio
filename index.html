@@ -100,8 +100,12 @@
       </section>
 
       <footer class="footer">
-        <p id="catalog-meta" class="meta"></p>
-        <div class="catalog-scope" id="catalog-scope" hidden>
+        <div class="catalog-scope">
+          <p class="meta" id="catalog-intro" data-i18n="catalog_intro">
+            Each catalog is renewed once a day; your choice is remembered in this browser.
+          </p>
+          <p class="meta catalog-row" id="catalog-row-limited" hidden></p>
+          <p class="meta catalog-row" id="catalog-row-full" hidden></p>
           <p class="meta" id="catalog-status" role="status" hidden></p>
           <progress
             class="catalog-progress"
@@ -111,10 +115,10 @@
             hidden
           ></progress>
           <div class="catalog-actions">
-            <button class="catalog-button" id="catalog-toggle" type="button" hidden></button>
+            <button class="catalog-button" id="catalog-toggle-limited" type="button" hidden></button>
+            <button class="catalog-button" id="catalog-toggle-full" type="button" hidden></button>
             <button class="catalog-button" id="catalog-cancel" type="button" hidden></button>
           </div>
-          <p class="meta" id="catalog-hint" hidden></p>
         </div>
         <p class="meta" id="credit">
           <a
