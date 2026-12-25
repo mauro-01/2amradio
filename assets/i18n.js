@@ -1,5 +1,5 @@
 // Translations for 2amradio. No build step and no network: the whole table
-// ships inside this module, so the site stays self-hostable.
+// ships inside this module, so the site stays self-contained.
 //
 // MESSAGES is deliberately written as strict JSON (quoted keys, no trailing
 // commas, no comments) because internal/site/site_test.go parses it and

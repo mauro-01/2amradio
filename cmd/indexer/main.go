@@ -18,13 +18,17 @@ import (
 	"time"
 	_ "time/tzdata" // bundle the timezone database for minimal runners
 
-	"github.com/mauro-01/2amradio/internal/catalog"
-	"github.com/mauro-01/2amradio/internal/geocode"
-	"github.com/mauro-01/2amradio/internal/radiobrowser"
+	"2amradio/internal/catalog"
+	"2amradio/internal/geocode"
+	"2amradio/internal/radiobrowser"
 )
 
-// geocodeUserAgent carries contact details, as Nominatim's usage policy asks.
-const geocodeUserAgent = "2amradio/0.1 (+https://github.com/mauro-01/2amradio)"
+// geocodeUserAgent identifies this client to Nominatim, whose usage policy asks
+// for a descriptive User-Agent and a contact address. It is a var so a build
+// can add its own contact without editing the source:
+//
+//	go build -ldflags "-X main.geocodeUserAgent='2amradio/0.1 (+https://example.org/contact)'" ./cmd/indexer
+var geocodeUserAgent = "2amradio/0.1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stderr); err != nil {

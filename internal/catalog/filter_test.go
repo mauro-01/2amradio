@@ -3,7 +3,7 @@ package catalog
 import (
 	"testing"
 
-	"github.com/mauro-01/2amradio/internal/radiobrowser"
+	"2amradio/internal/radiobrowser"
 )
 
 // healthyStation returns a station that passes every filter rule.

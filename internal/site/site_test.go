@@ -17,11 +17,11 @@ import (
 const repoRoot = "../.."
 
 // allowlistedHosts are the only absolute URLs the static site may reference:
-// the Radio Browser credit and the project's own source repository. Everything
-// else must stay relative so the page can be copied to any static host.
+// the Radio Browser credit. Everything else must stay relative (the footer's
+// source link is derived in app.js from the page's own address, so no
+// repository URL is ever hardcoded).
 var allowlistedHosts = []string{
 	"https://www.radio-browser.info/",
-	"https://github.com/mauro-01/2amradio",
 }
 
 func readFile(t *testing.T, name string) string {
@@ -49,13 +49,12 @@ func TestIndexHTMLHasNoAbsoluteDependencies(t *testing.T) {
 			continue // relative: fine, that is the point
 		}
 		if !allowed(value) {
-			t.Errorf("index.html references %q; the site must stay self-hostable", value)
+			t.Errorf("index.html references %q; the site must stay portable", value)
 		}
 	}
-	// github.com is allowed only as the source-code link checked above
-	// (allowlistedHosts); a github.io address would tie the page to a
-	// deployment, and the rest are CDNs.
-	for _, forbidden := range []string{"github.io", "cdn.", "googleapis"} {
+	// A github.io address would tie the page to a deployment, and the rest are
+	// CDNs; a github.com link in the markup would tie the page to one fork.
+	for _, forbidden := range []string{"github.io", "github.com", "cdn.", "googleapis"} {
 		if strings.Contains(strings.ToLower(html), forbidden) {
 			t.Errorf("index.html mentions %q: the deployed site must not be referenced from the page", forbidden)
 		}
@@ -74,10 +73,28 @@ func TestAppJSLoadsOnlyTheRelativeCatalog(t *testing.T) {
 	if got := strings.Count(js, "fetch("); got != 1 {
 		t.Errorf("app.js calls fetch( %d times, want exactly 1", got)
 	}
-	for _, forbidden := range []string{"http://", "https://", "github.com", "github.io"} {
+	for _, forbidden := range []string{"http://", "https://", "github.io"} {
 		if strings.Contains(js, forbidden) {
 			t.Errorf("app.js contains %q: the page must not reference any external URL", forbidden)
 		}
+	}
+}
+
+// TestSourceLinkIsDerivedFromThePageAddress keeps the footer's source link
+// working for a fork: the repository URL comes from the address the page is
+// served from, never from a hardcoded constant.
+func TestSourceLinkIsDerivedFromThePageAddress(t *testing.T) {
+	js := readFile(t, "assets/app.js")
+	if got := strings.Count(js, "github.com"); got != 1 {
+		t.Errorf("app.js mentions github.com %d times, want 1 (the host of the derived source link)", got)
+	}
+
+	html := readFile(t, "index.html")
+	if strings.Contains(html, "github.com") {
+		t.Error("index.html hardcodes a repository URL; app.js derives it from the page address")
+	}
+	if !strings.Contains(html, `id="source-repo"`) {
+		t.Error(`index.html is missing the id="source-repo" anchor`)
 	}
 }
 
@@ -254,7 +271,7 @@ func TestEveryLanguageHasAFlagSVG(t *testing.T) {
 	}
 }
 
-// TestStaticHostLayout checks the files a self-hoster copies are all present.
+// TestStaticHostLayout checks the files the site needs are all present.
 func TestStaticHostLayout(t *testing.T) {
 	for _, name := range []string{
 		"index.html",
@@ -273,7 +290,7 @@ func TestStaticHostLayout(t *testing.T) {
 }
 
 // TestLogoAssetsStaySmallAndLocal keeps the header image in the page's own
-// directory and light enough that a self-hoster does not ship a megabyte PNG.
+// directory and light enough that the repository stays small.
 func TestLogoAssetsStaySmallAndLocal(t *testing.T) {
 	html := readFile(t, "index.html")
 	for _, want := range []string{`src="assets/logo.png"`, `href="assets/favicon.png"`} {

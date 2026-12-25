@@ -148,7 +148,9 @@ Entries come from two places:
 - **nominatim** — `-enrich N` allows up to N geocoder lookups per run for
   unresolved stations (most clicked first) through
   `https://nominatim.openstreetmap.org`, at most one request per 1.1 s and with
-  a contact-bearing User-Agent, as their usage policy requires. Per station the
+  a descriptive User-Agent, as their usage policy requires. The built-in one is
+  `2amradio/0.1`; a contact can be added without editing the source with
+  `-ldflags "-X main.geocodeUserAgent='2amradio/0.1 (+https://…)'"`. Per station the
   queries are tried in order of location specificity — `state, country`, then
   `name, state, country`, then `name, country` — because station names are
   brands that rarely geocode. The run stops at the first real error, the first
@@ -323,12 +325,15 @@ with the rest of the saved data.
 
 Enforced by `internal/site/site_test.go`:
 
-- the frontend references only relative paths; the only absolute links are the
-  Radio Browser credit and the project's own source on GitHub (an explicit two
-  entry allowlist in the test);
+- the frontend references only relative paths; the only absolute link in the
+  markup is the Radio Browser credit (the one-entry allowlist in the test);
 - `assets/app.js` and `assets/i18n.js` contain no `http://` / `https://` /
-  `github.com` literal at all, so the page cannot depend on the upstream
-  deployment and the repository link stays a static anchor in the HTML;
+  `github.io` literal at all, so the page cannot depend on a deployment;
+- the footer's source link is derived, never hardcoded: when the page is served
+  from a GitHub Pages project page (`<owner>.github.io/<repo>/`), `app.js` points
+  the anchor at `github.com/<owner>/<repo>`; anywhere else the line stays
+  hidden. A fork therefore links to itself with no edits, and `index.html` holds
+  no repository URL;
 - `assets/app.js` performs exactly one `fetch()`, for the relative
   `data/catalog.json`;
 - `/data/catalog.json` is listed in `.gitignore`, so the generated catalog can
@@ -441,8 +446,9 @@ HTML/CSS/JS, no build step, no dependencies:
 - lets a listener star a station as a **favorite**, mark it **Failing**, retry
   it, **Hide** it, filter to `★ only`, and clear *everything* (the five keys and
   the cached catalogs) from the footer's "Where is my data stored?" block — all
-  `localStorage` and Cache Storage, see *Local state*; the footer ends with a link
-  to the source on GitHub;
+  `localStorage` and Cache Storage, see *Local state*; the footer ends with a
+  source link derived from the page's own address (see *Portability
+  guarantees*);
 - refreshes the catalog when `expires_at` passes (once a day, capped at 24 h),
   backs off (`1 min → 5 min → 15 min → 60 min`) when the published catalog is
   already expired instead of re-fetching every minute, and reloads on tab focus
@@ -458,8 +464,10 @@ the frontend stays at three files and the whole project needs nothing but Go.
 
 ## CI/CD
 
-Published at `https://mauro-01.github.io/2amradio/` — a GitHub Pages project
-page, so every asset stays relative and no custom domain is involved.
+Published as a GitHub Pages project page (`<owner>.github.io/2amradio/`), so
+every asset stays relative and no custom domain is involved. Nothing in the
+workflow or the site names the repository: a fork deploys as it is, and the
+footer's source link follows the fork (see *Portability guarantees*).
 
 `.github/workflows/catalog.yml`, `runs-on: ubuntu-latest`:
 
@@ -544,5 +552,4 @@ notes here are the design-level leftovers.
   (DRC provinces, Greenland, French Polynesia), and a workflow step that runs
   `-enrich` with a budget.
 - Keeping the station list out of git means a fresh clone has no catalog until
-  the indexer runs (or the published file is copied in); self-hosting guidance
-  may change once the deployment story does.
+  the indexer runs (or a built catalog is copied in).

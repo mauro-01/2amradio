@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mauro-01/2amradio/internal/radiobrowser"
+	"2amradio/internal/radiobrowser"
 )
 
 // Where a resolved timezone came from. Published as timezone_source so the

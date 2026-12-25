@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mauro-01/2amradio/internal/catalog"
-	"github.com/mauro-01/2amradio/internal/geocode"
-	"github.com/mauro-01/2amradio/internal/radiobrowser"
+	"2amradio/internal/catalog"
+	"2amradio/internal/geocode"
+	"2amradio/internal/radiobrowser"
 )
 
 // fakeSearcher stands in for the Nominatim client.

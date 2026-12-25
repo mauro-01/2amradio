@@ -19,7 +19,7 @@ func newTestClient(t *testing.T, body string, status int) *Client {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := New("2amradio/0.1 (+https://github.com/mauro-01/2amradio)")
+	c := New("2amradio/0.1 (+https://example.org/contact)")
 	c.BaseURL = srv.URL
 	c.MinInterval = 0
 	return c
@@ -36,7 +36,7 @@ func TestSearchReturnsPlace(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New("2amradio/0.1 (+https://github.com/mauro-01/2amradio)")
+	c := New("2amradio/0.1 (+https://example.org/contact)")
 	c.BaseURL = srv.URL
 	c.MinInterval = 0
 
@@ -50,7 +50,7 @@ func TestSearchReturnsPlace(t *testing.T) {
 	if place.DisplayName != "Moscow, Central Federal District, Russia" {
 		t.Errorf("DisplayName = %q", place.DisplayName)
 	}
-	if seenUA != "2amradio/0.1 (+https://github.com/mauro-01/2amradio)" {
+	if seenUA != "2amradio/0.1 (+https://example.org/contact)" {
 		t.Errorf("User-Agent = %q", seenUA)
 	}
 	for _, want := range []string{"format=jsonv2", "limit=1", "q=Radio+Record%2C+Russia"} {

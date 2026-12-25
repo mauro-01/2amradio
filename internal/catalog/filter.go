@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/mauro-01/2amradio/internal/radiobrowser"
+	"2amradio/internal/radiobrowser"
 )
 
 // Drop reasons reported in Stats.Dropped.

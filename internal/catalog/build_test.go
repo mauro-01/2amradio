@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mauro-01/2amradio/internal/radiobrowser"
+	"2amradio/internal/radiobrowser"
 )
 
 var testNow = time.Date(2026, time.January, 15, 12, 0, 0, 0, time.UTC)

@@ -1382,6 +1382,32 @@ function applyLanguage() {
   updateLanguageControls();
 }
 
+// sourceRepoURL derives the footer's "source code" link from the page's own
+// address: on a GitHub Pages project page, the host's first label is the
+// account and the first path segment is the repository, so a fork links to
+// itself with no edits. Anywhere else — a local preview, another host, a
+// custom domain — there is no repository to point at and the link stays hidden.
+function sourceRepoURL(loc) {
+  const owner = /^([a-z0-9-]+)\.github\.io$/i.exec(loc.hostname);
+  const repo = /^\/([^/]+)(?:\/|$)/.exec(loc.pathname);
+  if (!owner || !repo) return '';
+  return `${loc.protocol}//github.com/${owner[1]}/${repo[1]}`;
+}
+
+// renderSourceLink shows the source link only when a repository can be named.
+function renderSourceLink() {
+  const line = document.getElementById('source-line');
+  const link = document.getElementById('source-repo');
+  if (!line || !link) return;
+  const url = sourceRepoURL(window.location);
+  if (!url) {
+    line.hidden = true;
+    return;
+  }
+  link.href = url;
+  line.hidden = false;
+}
+
 el.next.addEventListener('click', playNext);
 el.random.addEventListener('click', playRandom);
 
@@ -1514,6 +1540,7 @@ document.addEventListener('visibilitychange', () => {
 setLanguage(loadLanguage());
 buildLanguageList();
 applyLanguage();
+renderSourceLink();
 dropLegacyStorage();
 
 loadCatalog();
