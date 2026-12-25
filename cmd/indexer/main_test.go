@@ -468,6 +468,9 @@ func TestRunWritesLimitedAndFullCatalogs(t *testing.T) {
 	if limited.TotalCount != 3 {
 		t.Errorf("limited.total_count = %d, want 3", limited.TotalCount)
 	}
+	if limited.GzipBytes <= 0 || limited.GzipBytes >= len(limitedBytes) {
+		t.Errorf("limited.gzip_bytes = %d, want between 1 and the file size %d", limited.GzipBytes, len(limitedBytes))
+	}
 	if got := []string{limited.Stations[0].ID, limited.Stations[1].ID}; got[0] != "uuid-top" || got[1] != "uuid-mid" {
 		t.Errorf("limited stations = %v, want the two most clicked", got)
 	}

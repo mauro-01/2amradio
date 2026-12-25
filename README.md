@@ -54,13 +54,18 @@ go vet ./...
 The page downloads one small file: `data/catalog.json`, the 2,000 most-clicked
 stations of the pool Radio Browser's health check accepts, with HTTPS streams in
 a browser-playable codec (~290 KB gzipped). The footer says so
-(`Limited catalog: 2,000 of 46,864 stations`) and offers
+(`Limited catalog: 2,000 of 46,885 stations`), says what a page load costs
+(`The limited catalog is about 310 KB each time the page loads; the full catalog
+is about 6 MB and is refreshed once a day`), and offers
 `Load the full catalog (≈6 MB)`: that button asks for confirmation, streams
 `data/catalog-full.json` with a progress bar and a Cancel button, and can be
-turned off again at any time (`Back to the limited catalog`, instant and without
-a network call).
+turned off again at any time (`Back to the limited catalog (≈310 KB)`, instant
+and without a network call).
 
-- The full catalog holds ~46,900 stations: ~25 MB uncompressed, ~5.3 MB gzipped.
+- 46,885 is the full catalog: of the 51,478 stations Radio Browser reports as
+  healthy and HTTPS, the local filter drops the HLS, playlist, unsupported-codec
+  and duplicate ones.
+- The full catalog holds ~46,900 stations: ~25 MB uncompressed, ~5.4 MB gzipped.
   It comes out of the same indexer run, is published next to the default one and
   is **never committed** (`.gitignore`), so the repository stays small.
 - Both files carry the UTC date as `version`. An open tab re-checks the small

@@ -66,8 +66,13 @@ type Catalog struct {
 	Version       string    `json:"version,omitempty"`
 	TotalCount    int       `json:"total_count,omitempty"`
 	Full          *FullInfo `json:"full,omitempty"`
-	Count         int       `json:"count"`
-	Stations      []Station `json:"stations"`
+	// GzipBytes is the compressed size of this file, measured by the indexer:
+	// the footer quotes it so a listener on a metered connection knows what a
+	// page load costs. The field's own digits move the size by a few bytes, so
+	// the page rounds it.
+	GzipBytes int       `json:"gzip_bytes,omitempty"`
+	Count     int       `json:"count"`
+	Stations  []Station `json:"stations"`
 }
 
 // Source records where the catalog came from.

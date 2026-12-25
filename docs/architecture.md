@@ -143,6 +143,7 @@ only be off inside one catalog lifetime.
   "version": "2026-12-24",
   "total_count": 46210,
   "full": { "version": "2026-12-24", "count": 46210, "bytes": 25039636, "gzip_bytes": 5278230 },
+  "gzip_bytes": 297196,
   "count": 2000,
   "stations": [
     {
@@ -193,6 +194,10 @@ Notes:
   station, written compactly. The full pool is ~25 MB against ~1.4 MB for the
   default catalog, so it is published by CI but never committed (`.gitignore`,
   guarded by a test).
+- `gzip_bytes` is the compressed size of the file itself, measured by the
+  indexer — the footer quotes it, so a listener on a metered connection can see
+  what a page load costs (`≈310 KB` for the default catalog). The field's own
+  digits move the size by a handful of bytes, so the page rounds to 10 KB.
 
 ## CLI reference
 
@@ -351,6 +356,11 @@ HTML/CSS/JS, no build step, no dependencies:
 - re-downloads the full catalog only when the manifest's `full.version` differs
   from the copy already in memory, so an open tab pays for it at most once per
   published day;
+- the footer quotes what each mode costs (`catalog_hint_limited` /
+  `catalog_hint_full`, with the sizes from `gzip_bytes` and `full.gzip_bytes`,
+  rounded to 10 KB / whole MB) and keeps the size on the way back
+  (`Back to the limited catalog (≈310 KB)`); station counts in the catalog lines
+  are formatted with the page's own number locale;
 - computes each station's local time from its IANA `timezone` with
   `Intl.DateTimeFormat` (one cached formatter per zone), falling back to
   `utc_offset_minutes` when the browser does not know the zone; the local time is
@@ -429,16 +439,31 @@ partial fetch still produces a perfect top-2000: checking the default count alon
 would let a truncated full catalog through. It is off by default so local
 `-limit 100` experiments still work.
 
+### Where the numbers come from
+
+`/json/stats` reports the size of Radio Browser's database (70,765 when this was
+measured — the "70,000 stations" on their site). The indexer's query keeps the
+stations that passed the last health check, are not flagged broken and stream
+over HTTPS: 51,478 at the same moment. Almost all of the gap from 70,765 to
+51,478 is plain-HTTP stations: `is_https=true` alone returns about 51,500–52,500,
+while `lastcheckok=1` alone still returns rows past offset 65,000.
+`catalog.Filter` then drops 4,593 of those (HLS 4,370, duplicate 149, codec 40,
+playlist 34), leaving the 46,885 stations of the full catalog — 3,941 of them
+(8.4 %) without a resolvable timezone, which the page skips until `-enrich` or an
+override places them. The committed default catalog is the first 2,000 of those
+46,885 by click count. The numbers drift a little every run as the pool changes.
+
 ### The full catalog, sizes and limits
 
-Measured on a full run (51,467 eligible, 46,864 kept): the full catalog is 25.0 MB
-compact and 5.3 MB gzipped, about 530 B per station. The committed default
-catalog — the first 2,000 — is 1.4 MB indented and 297 KB gzipped, 149 B per
-station. GitHub Pages caps a published site at 1 GB and has a 100 GB/month soft
-bandwidth limit — about 19,000 full downloads a month, against ~345,000 for the
-default catalog. The page asks before fetching the full file and fetches it only
-once per published daily version, so a tab left open costs at most one download
-per day; on a metered connection the default catalog stays ~290 KB as before.
+Measured on a full run (51,478 eligible, 46,885 kept): the full catalog is 25.1 MB
+compact and 5.4 MB gzipped, about 530 B per station. The committed default
+catalog — the first 2,000 — is 1.4 MB indented and about 310 KB gzipped (its own
+`gzip_bytes`). GitHub Pages caps a published site at 1 GB and has a 100 GB/month
+soft bandwidth limit — about 18,500 full downloads a month, against ~320,000 for
+the default catalog. The page asks before fetching the full file and fetches it
+only once per published daily version, so a tab left open costs at most one
+download per day; on a metered connection the default catalog stays ~310 KB as
+before.
 
 The cron runs twice a day and both catalogs carry the UTC date as `version`: the
 midnight run publishes the new day, the noon run is the retry window and keeps

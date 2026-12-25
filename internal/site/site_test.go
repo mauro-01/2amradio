@@ -308,6 +308,7 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 		Variant       string `json:"variant"`
 		Version       string `json:"version"`
 		TotalCount    int    `json:"total_count"`
+		GzipBytes     int    `json:"gzip_bytes"`
 		Full          *struct {
 			Version   string `json:"version"`
 			Count     int    `json:"count"`
@@ -351,6 +352,9 @@ func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
 	}
 	if doc.TotalCount != 0 && doc.TotalCount < doc.Count {
 		t.Errorf("total_count = %d is smaller than count = %d", doc.TotalCount, doc.Count)
+	}
+	if doc.GzipBytes == 0 {
+		t.Error("gzip_bytes is missing: the footer needs it to quote the download size")
 	}
 	if doc.Full != nil {
 		if doc.Full.Count == 0 || doc.Full.Bytes == 0 || doc.Full.GzipBytes == 0 || doc.Full.Version == "" {

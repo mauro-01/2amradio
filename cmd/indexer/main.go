@@ -139,6 +139,17 @@ func run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("marshal catalog: %w", err)
 	}
+	// The manifest quotes its own download size, so it records it: measured once
+	// without the field, then written with it (a handful of bytes apart, which
+	// the page rounds away).
+	size, err := gzipSize(data)
+	if err != nil {
+		return fmt.Errorf("measure catalog: %w", err)
+	}
+	cat.GzipBytes = size
+	if data, err = catalog.Marshal(cat); err != nil {
+		return fmt.Errorf("marshal catalog: %w", err)
+	}
 	if *minRatio > 0 {
 		if err := checkShrink(*out, cat.Count, cat.TotalCount, *minRatio); err != nil {
 			return err

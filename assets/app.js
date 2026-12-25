@@ -75,6 +75,7 @@ const el = {
   catalogProgress: document.getElementById('catalog-progress'),
   catalogToggle: document.getElementById('catalog-toggle'),
   catalogCancel: document.getElementById('catalog-cancel'),
+  catalogHint: document.getElementById('catalog-hint'),
   storageCounts: document.getElementById('storage-counts'),
   clearStorage: document.getElementById('clear-storage'),
   lang: document.getElementById('lang'),
@@ -658,19 +659,21 @@ function updateMeta() {
     : '';
   const skipped = catalog.stations.length - withZone;
   const total = catalog.total_count || catalog.stations.length;
+  // Counts read better in the page's own number format: 46,864 vs 46864.
+  const num = (value) => value.toLocaleString(language());
   const scope =
     catalog.variant === 'full'
-      ? t('catalog_full', { n: catalog.stations.length })
+      ? t('catalog_full', { n: num(catalog.stations.length) })
       : catalog.variant === 'limited'
-        ? t('catalog_limited', { n: catalog.stations.length, total })
-        : t('catalog_meta', { n: catalog.stations.length });
+        ? t('catalog_limited', { n: num(catalog.stations.length), total: num(total) })
+        : t('catalog_meta', { n: num(catalog.stations.length) });
   const age = catalog.generated_at
     ? Math.round((Date.now() - Date.parse(catalog.generated_at)) / 3_600_000)
     : 0;
   const old = catalogExpired(catalog) && age > 0 ? t('catalog_old', { n: Math.max(1, age) }) : '';
   el.meta.textContent =
     scope +
-    (skipped ? t('catalog_meta_skipped', { n: skipped }) : '') +
+    (skipped ? t('catalog_meta_skipped', { n: num(skipped) }) : '') +
     built +
     old;
 
@@ -885,7 +888,8 @@ function setCatalogStatus(text) {
 // syncCatalogScope hides the whole block when it has nothing to show, so the
 // footer keeps its shape on hosts that publish no full catalog.
 function syncCatalogScope() {
-  el.catalogScope.hidden = el.catalogToggle.hidden && el.catalogCancel.hidden && el.catalogStatus.hidden;
+  el.catalogScope.hidden =
+    el.catalogToggle.hidden && el.catalogCancel.hidden && el.catalogStatus.hidden && el.catalogHint.hidden;
 }
 
 // renderProgress drives the bar and the "x of y MB" line while the full catalog
@@ -905,12 +909,22 @@ function fullSizeMB(info) {
   return Math.max(1, Math.ceil(bytes / 1_000_000));
 }
 
+// catalogKB is the compressed size of a catalog rounded to 10 KB: the number the
+// footer quotes for the default catalog, whose own bytes are in the manifest.
+function catalogKB(cat) {
+  const bytes = (cat && cat.gzip_bytes) || 0;
+  return Math.max(1, Math.round(bytes / 10_000)) * 10;
+}
+
 // renderCatalogScope drives the limited/full control: the button label, the
-// progress bar while a download is streaming, and the Cancel button.
+// hint line with what each mode costs, the progress bar while a download is
+// streaming, and the Cancel button.
 function renderCatalogScope() {
   const info = limited && limited.full;
   const inFull = Boolean(catalog && catalog.variant === 'full');
   const busy = Boolean(fullDownload);
+  const kb = catalogKB(limited);
+  const mb = fullSizeMB(info);
 
   el.catalogProgress.hidden = !busy;
   el.catalogCancel.hidden = !busy;
@@ -919,12 +933,19 @@ function renderCatalogScope() {
 
   if (busy) {
     el.catalogToggle.hidden = true;
+    el.catalogHint.hidden = true;
   } else if (inFull) {
     el.catalogToggle.hidden = false;
-    el.catalogToggle.textContent = t('full_back');
+    el.catalogToggle.textContent = t('full_back', { kb });
+    el.catalogHint.textContent = t('catalog_hint_full', { mb });
+    el.catalogHint.hidden = false;
   } else {
     el.catalogToggle.hidden = !info;
-    if (info) el.catalogToggle.textContent = t('full_load', { mb: fullSizeMB(info) });
+    el.catalogHint.hidden = !info;
+    if (info) {
+      el.catalogToggle.textContent = t('full_load', { mb });
+      el.catalogHint.textContent = t('catalog_hint_limited', { kb, mb });
+    }
   }
   syncCatalogScope();
 }
