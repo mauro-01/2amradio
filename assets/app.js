@@ -15,13 +15,14 @@ import {
   translateDocument,
 } from './i18n.js';
 
-// The default catalog is the most-clicked slice of the pool; the full one lives
-// next to it and is only fetched when the listener asks for it.
+// The catalog lives next to the page: one generated file with every station.
 const CATALOG_URL = 'data/catalog.json';
-const FULL_CATALOG_URL = 'data/catalog-full.json';
-// Both catalogs are kept in the browser's Cache Storage until they expire, so a
+// The catalog is kept in the browser's Cache Storage until it expires, so a
 // reload costs no data; the bucket is dropped with the rest of the saved data.
-const CATALOG_CACHE = '2amradio-catalogs-v1';
+// The name is versioned so a new catalog layout starts from a clean bucket.
+const CATALOG_CACHE = '2amradio-catalog-v2';
+// The bucket the old limited/full catalogs lived in; dropped once on load.
+const LEGACY_CATALOG_CACHE = '2amradio-catalogs-v1';
 // A station is listed only while its own local time is inside the 02:00–03:00
 // hour: 01:46 is too early, 03:00 is already over.
 const WINDOW_START_MINUTES = 2 * 60;
@@ -45,17 +46,17 @@ const FAVORITES_KEY = '2amradio.favorites';
 // The chosen language is one small JSON object in this browser, never on a
 // server.
 const LANGUAGE_KEY = '2amradio.lang';
-// The catalog choice is a preference too: absent means the default (limited).
-const CATALOG_KEY = '2amradio.catalog';
+// The low-confidence switch: absent means off (confirmed time zones only).
+const LOW_CONFIDENCE_KEY = '2amradio.lowconf';
+// The retired limited/full catalog preference; removed once on load.
+const LEGACY_CATALOG_KEY = '2amradio.catalog';
 // A station you marked as failing stays red for this long, then turns amber and
 // suggests a retry. It is never forgotten on its own.
 const FAILING_FRESH_MS = 48 * 60 * 60 * 1000;
 // The rollover banner appears this many minutes before the next list change.
 const WARN_MINUTES = 5;
-// Under this many stations on air the list explains the thin hour, and offers
-// the full catalog when it has at least LOW_DENSITY_GAP more at that hour.
+// Under this many stations on air the list explains the thin hour.
 const LOW_DENSITY = 40;
-const LOW_DENSITY_GAP = 10;
 // How long the "starting a fresh list" notice stays on screen.
 const NOTICE_MS = 10_000;
 
@@ -73,17 +74,13 @@ const el = {
   count: document.getElementById('count'),
   hiddenToggle: document.getElementById('hidden-toggle'),
   favToggle: document.getElementById('fav-toggle'),
+  lowConfToggle: document.getElementById('lowconf-toggle'),
+  lowConfLabel: document.getElementById('lowconf-label'),
   boundary: document.getElementById('boundary'),
   listNote: document.getElementById('list-note'),
   notice: document.getElementById('notice'),
   empty: document.getElementById('empty'),
-  catalogStatus: document.getElementById('catalog-status'),
-  catalogProgress: document.getElementById('catalog-progress'),
-  catalogRowLimited: document.getElementById('catalog-row-limited'),
-  catalogRowFull: document.getElementById('catalog-row-full'),
-  catalogToggleLimited: document.getElementById('catalog-toggle-limited'),
-  catalogToggleFull: document.getElementById('catalog-toggle-full'),
-  catalogCancel: document.getElementById('catalog-cancel'),
+  catalogLine: document.getElementById('catalog-line'),
   storageCounts: document.getElementById('storage-counts'),
   clearStorage: document.getElementById('clear-storage'),
   lang: document.getElementById('lang'),
@@ -99,17 +96,17 @@ const el = {
   listHead: document.querySelector('.list-head'),
 };
 
-let catalog = null; // the catalog in use: the limited slice or the full one
-let limited = null; // the manifest (data/catalog.json), always loaded
-let full = null; // data/catalog-full.json, once it has been downloaded
-let catalogMode = storedCatalogMode(); // 'limited' (the default) or 'full'
-let fullDownload = null; // AbortController while the full catalog streams
-let staleChecks = 0; // refreshes that found the same expired manifest
+let catalog = null; // the catalog, once it has been loaded
+let stationOrder = new Map(); // station id -> popularity rank in the catalog
+let staleChecks = 0; // refreshes that found the same expired catalog
 let lastExpiresAt = '';
 let onAir = []; // every station in its 02:00–03:00 hour
 let visible = []; // what the current view shows: onAir, or every favorite
 let pageRows = []; // the PAGE_SIZE slice of visible that is on screen
 let page = 1;
+let hiddenEstimated = 0; // low-confidence stations on air that the toggle would add
+let visibleEstimated = 0; // low-confidence stations currently listed
+let afterConfidence = 0; // on-air stations left before the hidden filter
 let currentId = null;
 let current = null; // { station, minutes }
 let refreshTimer = null;
@@ -119,6 +116,7 @@ let failing = loadFailing(); // station id -> epoch ms of the last failure mark
 let favorites = loadFavorites(); // station id -> epoch ms of when it was saved
 let showHidden = false;
 let favoritesOnly = false;
+let showLowConfidence = storedLowConfidence(); // estimated time zones are opt-in
 let noticeText = '';
 let noticeUntil = 0;
 
@@ -182,29 +180,43 @@ function formatClock(minutes) {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
-// A clock that comes from coordinates (geo_estimate) or from the majority-zone
-// default of a multi-zone country (country_default) is an estimate, not a fact:
-// the row prefixes the time with "≈" and the tooltip says where the zone came
-// from. A bare country name in a multi-zone country never reaches the page
-// because the indexer leaves those stations without a timezone.
-function clockEstimated(station) {
+// A station whose zone comes from coordinates (geo_estimate) or from the
+// majority-zone default of a multi-zone country (country_default) is low
+// confidence: it is listed only when the listener turns the low-confidence
+// switch on, and its time is shown in amber instead of the usual accent colour.
+// A bare country name in a multi-zone country never reaches the page because
+// the indexer leaves those stations without a timezone.
+function isEstimated(station) {
   if (!station) return false;
   return station.timezone_source === 'geo_estimate' || station.timezone_source === 'country_default';
 }
 
-function clockText(station, minutes) {
-  return `${clockEstimated(station) ? '≈' : ''}${formatClock(minutes)}`;
+// clockNote says where an estimated zone came from, or '' for a confirmed one.
+function clockNote(station) {
+  if (!station) return '';
+  if (station.timezone_source === 'geo_estimate') return t('tz_geo_estimate');
+  if (station.timezone_source === 'country_default') return t('tz_country_default');
+  return '';
 }
 
+// clockTitle is the tooltip of a clock: the IANA zone, plus the estimate note
+// when the zone is not a hard fact.
 function clockTitle(station) {
   if (!station || !station.timezone) return '';
-  if (station.timezone_source === 'geo_estimate') {
-    return `${station.timezone} — ${t('tz_geo_estimate')}`;
-  }
-  if (station.timezone_source === 'country_default') {
-    return `${station.timezone} — ${t('tz_country_default')}`;
-  }
-  return station.timezone;
+  const note = clockNote(station);
+  return note ? `${station.timezone} — ${note}` : station.timezone;
+}
+
+// applyClock fills one clock element (a row's time or the player's) and marks
+// it as estimated when the zone is not confirmed.
+function applyClock(node, station, minutes) {
+  const text = formatClock(minutes);
+  node.textContent = text;
+  node.title = clockTitle(station);
+  const estimated = isEstimated(station);
+  node.classList.toggle('is-estimated', estimated);
+  if (estimated) node.setAttribute('aria-label', `${text}, ${clockNote(station)}`);
+  else node.removeAttribute('aria-label');
 }
 
 function inWindow(minutes) {
@@ -438,9 +450,11 @@ function computeOnAir(now, cache) {
     const favA = favorites.has(a.station.id) ? 1 : 0;
     const favB = favorites.has(b.station.id) ? 1 : 0;
     if (favA !== favB) return favB - favA;
-    const clicks = (b.station.clicks || 0) - (a.station.clicks || 0);
-    if (clicks !== 0) return clicks;
-    if (a.minutes !== b.minutes) return a.minutes - b.minutes;
+    // The catalog order is the popularity rank: the indexer sorts by click
+    // buckets (the counts themselves are not published).
+    const orderA = stationOrder.get(a.station.id) ?? 0;
+    const orderB = stationOrder.get(b.station.id) ?? 0;
+    if (orderA !== orderB) return orderA - orderB;
     return a.station.name.localeCompare(b.station.name);
   });
   return candidates;
@@ -467,8 +481,9 @@ function favoritesList(now, cache) {
   entries.sort((a, b) => {
     if (a.live !== b.live) return a.live ? -1 : 1;
     if (!a.live && a.wait !== b.wait) return a.wait - b.wait;
-    const clicks = (b.station.clicks || 0) - (a.station.clicks || 0);
-    if (clicks !== 0) return clicks;
+    const orderA = stationOrder.get(a.station.id) ?? 0;
+    const orderB = stationOrder.get(b.station.id) ?? 0;
+    if (orderA !== orderB) return orderA - orderB;
     return a.station.name.localeCompare(b.station.name);
   });
   return entries;
@@ -486,8 +501,7 @@ function renderPlayer() {
     return;
   }
   el.player.hidden = false;
-  el.nowTime.textContent = clockText(current.station, current.minutes);
-  el.nowTime.title = clockTitle(current.station);
+  applyClock(el.nowTime, current.station, current.minutes);
   el.nowName.textContent = current.station.name;
   el.nowMeta.textContent = stationMeta(current.station);
 
@@ -537,8 +551,23 @@ function renderStations() {
     ? t('show_all')
     : t('favorites_only', { n: favorites.size });
 
+  // The low-confidence switch is about the main list only: ★ only lists every
+  // favorite, estimated clock or not.
+  el.lowConfToggle.hidden = favoritesOnly;
+  const lowLabel = showLowConfidence
+    ? t('low_conf_on', { n: visibleEstimated })
+    : t('low_conf_add', { n: hiddenEstimated });
+  el.lowConfLabel.textContent = lowLabel;
+  el.lowConfToggle.setAttribute('aria-pressed', showLowConfidence ? 'true' : 'false');
+  el.lowConfToggle.title = t('low_conf_help');
+  el.lowConfToggle.setAttribute('aria-label', `${lowLabel}. ${t('low_conf_help')}`);
+
   if (visible.length === 0 && favoritesOnly && favorites.size > 0) {
     el.empty.textContent = t('empty_favorites');
+  } else if (visible.length === 0 && afterConfidence > 0) {
+    el.empty.textContent = t('empty_hidden');
+  } else if (visible.length === 0 && hiddenEstimated > 0) {
+    el.empty.textContent = t('empty_estimated', { n: hiddenEstimated });
   } else if (visible.length === 0 && onAir.length > 0) {
     el.empty.textContent = t('empty_hidden');
   } else {
@@ -557,8 +586,7 @@ function renderStations() {
 
     const time = document.createElement('span');
     time.className = 'station-time';
-    time.textContent = clockText(entry.station, entry.minutes);
-    if (entry.station.timezone) time.title = clockTitle(entry.station);
+    applyClock(time, entry.station, entry.minutes);
 
     const body = document.createElement('div');
     body.className = 'station-body';
@@ -658,37 +686,22 @@ function renderStations() {
   renderListNote();
 }
 
-// fullInWindow counts the stations the full catalog would have on air at now:
-// the manifest carries how many stations share each UTC offset, so summing the
-// offsets that are inside their 02:00–03:00 hour right now is exact.
-function fullInWindow(info, now) {
-  if (!info || !Array.isArray(info.offsets)) return 0;
-  const minutes = now.getUTCHours() * 60 + now.getUTCMinutes();
-  let total = 0;
-  for (const entry of info.offsets) {
-    const local = (((minutes + entry.offset) % 1440) + 1440) % 1440;
-    if (inWindow(local)) total += entry.count;
-  }
-  return total;
-}
-
 // renderListNote explains a thin hour: how many stations match the local
-// 2:00–3:00 hour right now, why the list is short, and — in limited mode — how
-// many more the full catalog has at this hour. It deliberately does not name
-// places: the on-air stations are only a slice of the catalog, so any list of
-// countries would describe the sample rather than the world.
+// 2:00–3:00 hour right now.
 function renderListNote() {
   if (!catalog || favoritesOnly || visible.length === 0 || visible.length >= LOW_DENSITY) {
     el.listNote.hidden = true;
     return;
   }
-  let text = t('low_hour', { n: visible.length });
-  const fullHere = fullInWindow(limited && limited.full, new Date());
-  if (catalog.variant !== 'full' && fullHere >= onAir.length + LOW_DENSITY_GAP) {
-    text += ` ${t('low_hour_more', { n: fullHere - onAir.length })}`;
-  }
-  el.listNote.textContent = text;
+  el.listNote.textContent = t('low_hour', { n: visible.length });
   el.listNote.hidden = false;
+}
+
+// showListMessage shows one line under the list header while there is no
+// catalog yet, or when loading it failed.
+function showListMessage(text) {
+  el.listNote.textContent = text;
+  el.listNote.hidden = !text;
 }
 
 function play(station) {
@@ -723,7 +736,7 @@ function updateMeta() {
     hidden: t('count_hidden', { n: hidden.size }),
   });
 
-  renderCatalogScope();
+  renderCatalogInfo();
 }
 
 // renderBoundary drives the countdown and the rollover banner.
@@ -768,11 +781,29 @@ function tick() {
   const cache = new Map(); // one Intl call per timezone, shared by this tick
   onAir = computeOnAir(now, cache);
 
+  // Low-confidence stations (estimated time zones) are listed only when the
+  // switch is on; favorites are exempt so a saved station never disappears.
+  // hiddenEstimated counts what turning the switch on would add to the main
+  // list right now, which is the number the switch shows.
+  hiddenEstimated = 0;
+  for (const entry of onAir) {
+    if (!isEstimated(entry.station)) continue;
+    if (showLowConfidence || favorites.has(entry.station.id)) continue;
+    if (!showHidden && hidden.has(entry.station.id)) continue;
+    hiddenEstimated += 1;
+  }
+
   let list = onAir;
   if (favoritesOnly && favorites.size === 0) favoritesOnly = false;
-  if (favoritesOnly) list = favoritesList(now, cache);
+  if (favoritesOnly) {
+    list = favoritesList(now, cache);
+  } else if (!showLowConfidence) {
+    list = onAir.filter((entry) => !isEstimated(entry.station) || favorites.has(entry.station.id));
+  }
+  afterConfidence = list.length;
   if (!showHidden && hidden.size > 0) list = list.filter((entry) => !hidden.has(entry.station.id));
   visible = list;
+  visibleEstimated = visible.filter((entry) => isEstimated(entry.station)).length;
 
   // Clamp the page instead of resetting it: the list shifts under the reader
   // every 30 s, and jumping back to page 1 would be maddening.
@@ -803,14 +834,14 @@ function catalogExpired(cat, now = Date.now()) {
   return !Number.isFinite(expires) || now >= expires;
 }
 
-// scheduleRefresh drives the next manifest check. A stored catalog is reused
+// scheduleRefresh drives the next catalog check. A stored catalog is reused
 // until its expires_at, so an open tab checks once a day, and the check backs
-// off when the manifest is already expired: a missed rebuild must not turn an
+// off when the catalog is already expired: a missed rebuild must not turn an
 // open tab into a download loop.
 function scheduleRefresh() {
   clearTimeout(refreshTimer);
   const now = Date.now();
-  const expires = limited && limited.expires_at ? Date.parse(limited.expires_at) : NaN;
+  const expires = catalog && catalog.expires_at ? Date.parse(catalog.expires_at) : NaN;
   let due;
   if (!Number.isFinite(expires)) {
     due = RETRY_MS;
@@ -822,20 +853,23 @@ function scheduleRefresh() {
   refreshTimer = setTimeout(loadCatalog, Math.max(due, MIN_REFRESH_MS));
 }
 
-// useCatalog makes the given catalog the active one and points the playing
-// station at its fresh record.
+// useCatalog makes the given catalog the active one, remembers the station
+// order (the popularity rank) and points the playing station at its fresh
+// record.
 function useCatalog(next) {
   if (!next) return;
   catalog = next;
+  stationOrder = new Map();
+  next.stations.forEach((station, index) => stationOrder.set(station.id, index));
   if (current) {
     const updated = catalog.stations.find((station) => station.id === current.station.id);
     if (updated) current.station = updated;
   }
 }
 
-// --- stored catalogs ------------------------------------------------------
+// --- stored catalog -------------------------------------------------------
 
-// openCatalogCache returns the Cache Storage bucket holding the catalogs, or
+// openCatalogCache returns the Cache Storage bucket holding the catalog, or
 // null when the browser has none (insecure origin, private window, an old
 // browser): every caller then falls back to the network. Failures are swallowed
 // on purpose: caching is an optimisation, never a reason for the page to break.
@@ -848,12 +882,28 @@ async function openCatalogCache() {
   }
 }
 
-// storedCatalog returns the catalog cached in this browser for url, or null.
-async function storedCatalog(url) {
+// dropLegacyStorage frees what the retired limited/full catalogs left behind:
+// the old cache bucket (which could hold a ~25 MB full copy) and the catalog
+// preference key. Both are ignored when they are not there.
+async function dropLegacyStorage() {
+  try {
+    if (typeof caches !== 'undefined') await caches.delete(LEGACY_CATALOG_CACHE);
+  } catch (err) {
+    // Nothing to reclaim.
+  }
+  try {
+    localStorage.removeItem(LEGACY_CATALOG_KEY);
+  } catch (err) {
+    // Blocked storage: nothing to clean.
+  }
+}
+
+// storedCatalog returns the catalog cached in this browser, or null.
+async function storedCatalog() {
   const cache = await openCatalogCache();
   if (!cache) return null;
   try {
-    const hit = await cache.match(url);
+    const hit = await cache.match(CATALOG_URL);
     if (!hit) return null;
     const data = await hit.json();
     return data && Array.isArray(data.stations) ? data : null;
@@ -862,31 +912,19 @@ async function storedCatalog(url) {
   }
 }
 
-// storeCatalog keeps a downloaded catalog in this browser so the next page load
-// does not download it again.
-async function storeCatalog(url, body) {
+// storeCatalog keeps the downloaded catalog in this browser so the next page
+// load does not download it again.
+async function storeCatalog(body) {
   const cache = await openCatalogCache();
   if (!cache) return;
   try {
-    await cache.put(url, new Response(body, { headers: { 'content-type': 'application/json' } }));
+    await cache.put(CATALOG_URL, new Response(body, { headers: { 'content-type': 'application/json' } }));
   } catch (err) {
     // Quota exceeded or storage blocked: the catalog still works for this page.
   }
 }
 
-// dropStoredCatalog removes one cached catalog, so going back to the limited
-// one frees the ~25 MB full copy in the browser.
-async function dropStoredCatalog(url) {
-  const cache = await openCatalogCache();
-  if (!cache) return;
-  try {
-    await cache.delete(url);
-  } catch (err) {
-    // Nothing to reclaim.
-  }
-}
-
-// hasStoredCatalogs reports whether this browser holds cached catalogs, so
+// hasStoredCatalogs reports whether this browser holds a cached catalog, so
 // "Clear saved data" still has something to do when only the cache is filled.
 async function hasStoredCatalogs() {
   try {
@@ -905,134 +943,67 @@ async function clearStoredCatalogs() {
   }
 }
 
-// fetchCatalog downloads one catalog file and returns the parsed data plus the
-// body text, which is what goes into the browser cache. With onProgress it
-// streams the body and reports the decompressed byte count, which is what the
-// manifest's byte size describes: the host compresses the response, so
-// Content-Length could not be used for an honest progress bar.
-async function fetchCatalog(url, options = {}) {
-  const { onProgress, totalBytes = 0, signal } = options;
-  const response = await fetch(url, { cache: 'no-store', signal });
+// fetchCatalog downloads the catalog and returns the parsed data plus the body
+// text, which is what goes into the browser cache.
+async function fetchCatalog() {
+  const response = await fetch(CATALOG_URL, { cache: 'no-store' });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-  let body;
-  if (onProgress && response.body && totalBytes > 0) {
-    const reader = response.body.getReader();
-    const chunks = [];
-    let read = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      read += value.length;
-      onProgress(read, totalBytes);
-    }
-    const buffer = new Uint8Array(read);
-    let offset = 0;
-    for (const chunk of chunks) {
-      buffer.set(chunk, offset);
-      offset += chunk.length;
-    }
-    body = new TextDecoder('utf-8').decode(buffer);
-  } else {
-    body = await response.text();
-  }
+  const body = await response.text();
   const data = JSON.parse(body);
   if (!data || !Array.isArray(data.stations)) throw new Error('unexpected catalog shape');
   return { data, body };
 }
 
-// loadCatalog refreshes the manifest (data/catalog.json). A copy cached in this
-// browser is reused until it expires, so reloading the page costs no data; once
-// expired — or with nothing cached — it is fetched and stored. When the fetch
-// fails, a stale cached copy is still served (marked as old) rather than
-// leaving the page empty.
+// loadCatalog loads the catalog: a copy cached in this browser is reused until
+// it expires, so reloading the page costs no data; once expired — or with
+// nothing cached — it is fetched and stored. When the fetch fails, a stale
+// cached copy is still served (marked as old) rather than leaving the page
+// empty.
 async function loadCatalog() {
-  const stored = await storedCatalog(CATALOG_URL);
+  const stored = await storedCatalog();
   let data = stored;
   if (!stored || catalogExpired(stored)) {
+    if (!catalog) showListMessage(t('catalog_loading'));
     try {
-      const fresh = await fetchCatalog(CATALOG_URL);
+      const fresh = await fetchCatalog();
       data = fresh.data;
-      storeCatalog(CATALOG_URL, fresh.body);
+      storeCatalog(fresh.body);
     } catch (err) {
       if (!stored) {
-        setCatalogStatus(t('catalog_error', { error: err.message }));
+        showListMessage(t('catalog_error', { error: err.message }));
         clearTimeout(refreshTimer);
         refreshTimer = setTimeout(loadCatalog, RETRY_MS);
         return;
       }
     }
   }
-  limited = data;
-  if (limited.expires_at === lastExpiresAt && catalogExpired(limited)) staleChecks += 1;
+  if (data.expires_at === lastExpiresAt && catalogExpired(data)) staleChecks += 1;
   else staleChecks = 0;
-  lastExpiresAt = limited.expires_at || '';
-  if (!fullDownload) setCatalogStatus('');
-
-  const wantsFull = catalogMode === 'full' && Boolean(limited.full);
-  const needsFull = wantsFull && (!full || full.version !== limited.full.version);
-  useCatalog(wantsFull && !needsFull ? full : limited);
+  lastExpiresAt = data.expires_at || '';
+  useCatalog(data);
   tick();
   scheduleRefresh();
-  if (needsFull) await loadFullCatalog();
 }
 
-// storedCatalogMode returns 'full' only when the listener opted in; anything
-// else (no key, another value, blocked storage) means the default catalog.
-function storedCatalogMode() {
+// storedLowConfidence is true only when the listener turned the low-confidence
+// switch on; anything else (no key, another value, blocked storage) is off.
+function storedLowConfidence() {
   try {
-    const raw = localStorage.getItem(CATALOG_KEY);
-    const data = raw ? JSON.parse(raw) : null;
-    if (data && data.variant === 'full') return 'full';
+    return localStorage.getItem(LOW_CONFIDENCE_KEY) === '1';
   } catch (err) {
-    // Unreadable or blocked storage: stay on the default catalog.
+    return false;
   }
-  return 'limited';
 }
 
-// saveCatalogMode stores the opt-in. The default is the absence of the key, so
-// turning the full catalog off leaves nothing behind.
-function saveCatalogMode(mode) {
+// saveLowConfidence stores the switch: the default (off) is the absence of the
+// key, so turning it off leaves nothing behind.
+function saveLowConfidence() {
   try {
-    if (mode === 'full') {
-      localStorage.setItem(CATALOG_KEY, JSON.stringify({ variant: 'full', at: Date.now() }));
-    } else {
-      localStorage.removeItem(CATALOG_KEY);
-    }
+    if (showLowConfidence) localStorage.setItem(LOW_CONFIDENCE_KEY, '1');
+    else localStorage.removeItem(LOW_CONFIDENCE_KEY);
   } catch (err) {
     // Private mode or a full quota: the choice still applies to this page.
   }
-}
-
-// setCatalogStatus shows one line of status text, or clears it.
-function setCatalogStatus(text) {
-  el.catalogStatus.textContent = text;
-  el.catalogStatus.hidden = !text;
-}
-
-// renderProgress drives the bar and the "x of y MB" line while the full catalog
-// is streaming.
-function renderProgress(read, total) {
-  const mb = (bytes) => (bytes / 1_000_000).toFixed(1);
-  el.catalogProgress.max = total;
-  el.catalogProgress.value = Math.min(read, total);
-  setCatalogStatus(`${t('full_loading')} ${t('full_progress', { read: mb(read), total: mb(total) })}`);
-}
-
-// fullSizeMB is the size quoted to the listener: the compressed size (what a CDN
-// actually transfers) when the manifest has it, else the uncompressed one,
-// rounded up to whole megabytes. 0 means unknown.
-function fullSizeMB(info) {
-  const bytes = (info && (info.gzip_bytes || info.bytes)) || 0;
-  return bytes > 0 ? Math.ceil(bytes / 1_000_000) : 0;
-}
-
-// catalogKB is the compressed size of the default catalog rounded to 10 KB: the
-// manifest records its own gzip_bytes. 0 means unknown.
-function catalogKB(cat) {
-  const bytes = (cat && cat.gzip_bytes) || 0;
-  return bytes > 0 ? Math.max(1, Math.round(bytes / 10_000)) * 10 : 0;
 }
 
 // builtSuffix renders ", built <date>." for a catalog.
@@ -1047,156 +1018,32 @@ function oldSuffix(cat) {
   return hours > 0 ? t('catalog_old', { n: hours }) : '';
 }
 
-// limitedLine is the default catalog's row in the footer chooser: size, counts
-// and build date, all read from the manifest. The intro line explains that the
-// list keeps only stations whose location is known.
-function limitedLine(man, active) {
-  const num = (value) => value.toLocaleString(language());
-  const total = man.total_count || man.stations.length;
-  const kb = catalogKB(man);
-  return (
-    t('catalog_limited', {
-      size: kb ? t('catalog_size_kb', { kb }) : '',
-      n: num(man.stations.length),
-      total: num(total),
-    }) +
-    builtSuffix(man.generated_at) +
-    (active ? oldSuffix(man) : '')
-  );
+// catalogMB is the compressed size of the catalog in MB, one decimal: the
+// indexer records its own gzip_bytes. Empty when unknown or tiny.
+function catalogMB(cat) {
+  const bytes = (cat && cat.gzip_bytes) || 0;
+  return bytes >= 100_000 ? (bytes / 1_000_000).toFixed(1) : '';
 }
 
-// fullLine is the full catalog's row: the manifest carries everything it needs
-// (size, station count), so nothing has to be downloaded to show it.
-function fullLine(man, active) {
-  const info = man.full;
-  const num = (value) => value.toLocaleString(language());
-  const mb = fullSizeMB(info);
-  return (
-    t('catalog_full', { size: mb ? t('catalog_size_mb', { mb }) : '', n: num(info.count) }) +
-    builtSuffix(man.generated_at) +
-    (active ? oldSuffix(full) : '')
-  );
-}
-
-// renderCatalogScope drives the footer chooser: the row of the catalog in use is
-// highlighted and its button reads "Using …", the other one offers to load it.
-// While the full catalog streams, the buttons give way to the progress bar and
-// the Cancel button.
-function renderCatalogScope() {
-  const info = limited && limited.full;
-  const inFull = Boolean(catalog && catalog.variant === 'full');
-  const busy = Boolean(fullDownload);
-
-  el.catalogRowLimited.hidden = !limited;
-  el.catalogRowFull.hidden = !info;
-  el.catalogProgress.hidden = !busy;
-  el.catalogCancel.hidden = !busy;
-  el.catalogCancel.textContent = t('full_cancel');
-
-  if (limited) {
-    el.catalogRowLimited.textContent = limitedLine(limited, !inFull);
-    el.catalogRowLimited.classList.toggle('is-active', !inFull);
-    el.catalogRowLimited.setAttribute('aria-current', !inFull ? 'true' : 'false');
-  }
-  if (info) {
-    el.catalogRowFull.textContent = fullLine(limited, inFull);
-    el.catalogRowFull.classList.toggle('is-active', inFull);
-    el.catalogRowFull.setAttribute('aria-current', inFull ? 'true' : 'false');
-  }
-
-  const showActions = Boolean(info) && !busy;
-  el.catalogToggleLimited.hidden = !showActions;
-  el.catalogToggleFull.hidden = !showActions;
-  if (!showActions) return;
-
-  el.catalogToggleLimited.disabled = !inFull;
-  el.catalogToggleLimited.classList.toggle('is-active', !inFull);
-  el.catalogToggleLimited.textContent = inFull ? t('limited_load') : t('limited_using');
-
-  el.catalogToggleFull.disabled = inFull;
-  el.catalogToggleFull.classList.toggle('is-active', inFull);
-  el.catalogToggleFull.textContent = inFull ? t('full_using') : t('full_load');
-}
-
-// activateFull makes a loaded full catalog the active one and remembers the
-// choice.
-function activateFull(data) {
-  full = data;
-  catalogMode = 'full';
-  saveCatalogMode('full');
-  setCatalogStatus('');
-  useCatalog(full);
-  tick();
-  scheduleRefresh();
-  renderCatalogScope();
-}
-
-// loadFullCatalog switches to the full catalog without downloading anything when
-// an unexpired copy is already in memory or in this browser's cache, and
-// otherwise streams it with a progress bar. With confirm it asks first, which is
-// what the button does: a copy already held needs no warning.
-async function loadFullCatalog(options = {}) {
-  if (fullDownload) return;
-  const info = limited && limited.full;
-  if (!info) {
-    setCatalogStatus(t('full_unavailable'));
+// renderCatalogInfo fills the footer's single catalog line: size, station count,
+// build date and, when the copy in use is stale, how old it is.
+function renderCatalogInfo() {
+  if (!catalog) {
+    el.catalogLine.hidden = true;
     return;
   }
-
-  if (full && full.version === info.version) {
-    activateFull(full);
-    return;
-  }
-  const stored = await storedCatalog(FULL_CATALOG_URL);
-  if (stored && stored.version === info.version) {
-    activateFull(stored);
-    return;
-  }
-
-  if (options.confirm && !window.confirm(t('full_load_confirm', { mb: fullSizeMB(info) }))) {
-    return;
-  }
-
-  const controller = new AbortController();
-  fullDownload = controller;
-  el.catalogProgress.max = info.bytes || 1;
-  el.catalogProgress.value = 0;
-  renderCatalogScope();
-  setCatalogStatus(t('full_loading'));
-  try {
-    const fresh = await fetchCatalog(FULL_CATALOG_URL, {
-      signal: controller.signal,
-      totalBytes: info.bytes || 0,
-      onProgress: renderProgress,
-    });
-    storeCatalog(FULL_CATALOG_URL, fresh.body);
-    activateFull(fresh.data);
-  } catch (err) {
-    if (err && err.name === 'AbortError') {
-      setCatalogStatus('');
-    } else if (err && /HTTP 404/.test(err.message)) {
-      setCatalogStatus(t('full_unavailable'));
-    } else {
-      setCatalogStatus(t('full_error', { error: err.message }));
-    }
-  } finally {
-    fullDownload = null;
-    renderCatalogScope();
-  }
+  const num = catalog.stations.length.toLocaleString(language());
+  const mb = catalogMB(catalog);
+  el.catalogLine.textContent =
+    t('catalog_line', { size: mb ? t('catalog_size_mb', { mb }) : '', n: num }) +
+    builtSuffix(catalog.generated_at) +
+    oldSuffix(catalog);
+  el.catalogLine.hidden = false;
 }
 
-// useLimitedCatalog is the way back: instant, no network, the opt-in is
-// forgotten and the cached full copy is dropped so the browser gets the space
-// back.
-function useLimitedCatalog() {
-  catalogMode = 'limited';
-  saveCatalogMode('limited');
-  setCatalogStatus('');
-  useCatalog(limited);
-  tick();
-  scheduleRefresh();
-  dropStoredCatalog(FULL_CATALOG_URL);
-}
+
+
+
 
 // --- language -------------------------------------------------------------
 
@@ -1362,19 +1209,11 @@ el.favToggle.addEventListener('click', () => {
   tick();
 });
 
-el.catalogToggleLimited.addEventListener('click', () => {
-  if (fullDownload) return;
-  if (catalog && catalog.variant === 'full') useLimitedCatalog();
-});
-
-el.catalogToggleFull.addEventListener('click', () => {
-  if (fullDownload) return;
-  if (catalog && catalog.variant === 'full') return; // already using it
-  loadFullCatalog({ confirm: true });
-});
-
-el.catalogCancel.addEventListener('click', () => {
-  if (fullDownload) fullDownload.abort();
+el.lowConfToggle.addEventListener('click', () => {
+  showLowConfidence = !showLowConfidence;
+  saveLowConfidence();
+  page = 1; // a different list deserves its first page
+  tick();
 });
 
 el.pagePrev.addEventListener('click', () => {
@@ -1397,18 +1236,24 @@ el.nowFav.addEventListener('click', () => {
 });
 
 // clearEverything removes everything this page keeps in the browser: the three
-// station lists, the language preference, the catalog choice and the catalogs
-// held in Cache Storage for offline/slow reloads.
+// station lists, the language and low-confidence preferences, and the cached
+// catalog used for slow reloads.
 function clearEverything() {
   favorites = new Map();
   failing = new Map();
   hidden = new Set();
   showHidden = false;
   favoritesOnly = false;
-  catalogMode = 'limited';
-  full = null;
+  showLowConfidence = false;
   try {
-    for (const key of [HIDDEN_KEY, FAILING_KEY, FAVORITES_KEY, LANGUAGE_KEY, CATALOG_KEY]) {
+    for (const key of [
+      HIDDEN_KEY,
+      FAILING_KEY,
+      FAVORITES_KEY,
+      LANGUAGE_KEY,
+      LOW_CONFIDENCE_KEY,
+      LEGACY_CATALOG_KEY,
+    ]) {
       localStorage.removeItem(key);
     }
   } catch (err) {
@@ -1417,8 +1262,6 @@ function clearEverything() {
   clearStoredCatalogs();
   setLanguage(detectLanguage(navigator.languages ?? [navigator.language]));
   applyLanguage();
-  useCatalog(limited);
-  setCatalogStatus('');
   page = 1;
   tick();
   scheduleRefresh();
@@ -1430,7 +1273,8 @@ el.clearStorage.addEventListener('click', async () => {
     failing.size === 0 &&
     hidden.size === 0 &&
     storedLanguage() === null &&
-    catalogMode !== 'full';
+    !showLowConfidence &&
+    !storedLowConfidence();
   if (nothingLocal && !(await hasStoredCatalogs())) return;
   if (!window.confirm(t('confirm_clear'))) return;
   clearEverything();
@@ -1459,13 +1303,14 @@ setInterval(() => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !catalog) return;
-  if (catalogExpired(limited || catalog) && !fullDownload) loadCatalog();
+  if (catalogExpired(catalog)) loadCatalog();
   else tick();
 });
 
 setLanguage(loadLanguage());
 buildLanguageList();
 applyLanguage();
+dropLegacyStorage();
 
 loadCatalog();
 

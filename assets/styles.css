@@ -197,6 +197,11 @@ a {
   letter-spacing: 0.08em;
 }
 
+/* an estimated local time (coordinates or a multi-zone country's default) */
+.now-time.is-estimated {
+  color: #f0d79a;
+}
+
 .now-name {
   margin: 0.15rem 0 0.2rem;
   font-size: 1.25rem;
@@ -429,6 +434,18 @@ audio {
   background: var(--accent-soft);
 }
 
+/* the low-confidence switch, when on, matches the amber of estimated times */
+.hidden-toggle[aria-pressed="true"] {
+  background: rgba(240, 215, 154, 0.16);
+  border-color: rgba(240, 215, 154, 0.5);
+  color: #f0d79a;
+}
+
+.info-icon {
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+
 .stations {
   list-style: none;
   margin: 0;
@@ -463,6 +480,10 @@ audio {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
   font-size: 0.95rem;
+}
+
+.station-time.is-estimated {
+  color: #f0d79a;
 }
 
 .station-body {
@@ -612,70 +633,19 @@ audio {
   padding-top: 0.9rem;
 }
 
-.catalog-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.catalog-button {
-  background: var(--bg-card);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 0.25rem 0.7rem;
-  font: inherit;
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-
-.catalog-button:hover {
-  border-color: var(--accent);
-}
-
-.catalog-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.catalog-button:disabled {
-  color: var(--muted);
-  opacity: 0.55;
-  cursor: default;
-}
-
-.catalog-progress {
-  width: 100%;
-  max-width: 22rem;
-  height: 0.5rem;
-  accent-color: var(--accent);
-}
-
-/* the low-density line under the list header */
+/* the quiet-hour line under the list header */
 
 .list-note {
   color: #f0d79a;
 }
 
-/* the catalog in use gets the same green as the station playing right now */
+/* the footer line describing the catalog */
 
 .catalog-row {
   align-self: stretch;
   padding: 0.3rem 0.5rem;
   border: 1px solid transparent;
   border-radius: 6px;
-}
-
-.catalog-row.is-active {
-  background: rgba(74, 222, 128, 0.14);
-  border-color: rgba(74, 222, 128, 0.4);
-  color: var(--text);
-}
-
-.catalog-button.is-active:disabled {
-  color: #8de6a8;
-  opacity: 1;
-  border-color: rgba(74, 222, 128, 0.45);
 }
 
 @media (max-width: 30rem) {

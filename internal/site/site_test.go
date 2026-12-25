@@ -1,6 +1,7 @@
-// Package site holds tests that guard the "you can always host your own
-// instance" promise: the site must stay a handful of static files that work
-// from any static host, with no runtime dependency on the upstream deployment.
+// Package site holds guard tests for the static page: it must stay a handful
+// of relative files with no runtime dependency on a CDN or on the upstream
+// deployment, so the same directory works from any static host once the
+// generated catalog is placed next to it.
 package site
 
 import (
@@ -10,7 +11,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 )
 
 // repoRoot is the repository root, relative to this package.
@@ -65,13 +65,11 @@ func TestIndexHTMLHasNoAbsoluteDependencies(t *testing.T) {
 func TestAppJSLoadsOnlyTheRelativeCatalog(t *testing.T) {
 	js := readFile(t, "assets/app.js")
 
-	for _, want := range []string{
-		"const CATALOG_URL = 'data/catalog.json'",
-		"const FULL_CATALOG_URL = 'data/catalog-full.json'",
-	} {
-		if !strings.Contains(js, want) {
-			t.Errorf("app.js must read its catalogs from relative paths: %s is missing", want)
-		}
+	if !strings.Contains(js, "const CATALOG_URL = 'data/catalog.json'") {
+		t.Error("app.js must read the catalog from a relative path")
+	}
+	if strings.Contains(js, "catalog-full") {
+		t.Error("app.js still mentions the retired full catalog")
 	}
 	if got := strings.Count(js, "fetch("); got != 1 {
 		t.Errorf("app.js calls fetch( %d times, want exactly 1", got)
@@ -83,13 +81,13 @@ func TestAppJSLoadsOnlyTheRelativeCatalog(t *testing.T) {
 	}
 }
 
-// TestFullCatalogStaysOutOfGit keeps the full catalog a build artifact: it is
-// around 30 MB, it changes on every run, and the repository only ships the
-// default catalog.
-func TestFullCatalogStaysOutOfGit(t *testing.T) {
+// TestCatalogStaysOutOfGit keeps the catalog a build artifact: CI generates it
+// and publishes it with the site, so the repository never stores the station
+// list.
+func TestCatalogStaysOutOfGit(t *testing.T) {
 	ignore := readFile(t, ".gitignore")
-	if !strings.Contains(ignore, "data/catalog-full.json") {
-		t.Error(".gitignore must list data/catalog-full.json so the full catalog is never committed")
+	if !strings.Contains(ignore, "/data/catalog.json") {
+		t.Error(".gitignore must list /data/catalog.json so the generated catalog is never committed")
 	}
 }
 
@@ -265,7 +263,7 @@ func TestStaticHostLayout(t *testing.T) {
 		"assets/styles.css",
 		"assets/logo.png",
 		"assets/favicon.png",
-		"data/catalog.json",
+		"data/location_overrides.json",
 		".nojekyll",
 	} {
 		if _, err := os.Stat(filepath.Join(repoRoot, name)); err != nil {
@@ -296,132 +294,6 @@ func TestLogoAssetsStaySmallAndLocal(t *testing.T) {
 		}
 		if len(data) > 200<<10 {
 			t.Errorf("%s is %d bytes; keep the committed logo under 200 KB", name, len(data))
-		}
-	}
-}
-
-func TestCommittedCatalogIsUsableAsIs(t *testing.T) {
-	var doc struct {
-		SchemaVersion int    `json:"schema_version"`
-		GeneratedAt   string `json:"generated_at"`
-		ExpiresAt     string `json:"expires_at"`
-		Variant       string `json:"variant"`
-		Version       string `json:"version"`
-		TotalCount    int    `json:"total_count"`
-		GzipBytes     int    `json:"gzip_bytes"`
-		Full          *struct {
-			Version    string `json:"version"`
-			Count      int    `json:"count"`
-			Unresolved int    `json:"unresolved"`
-			Bytes      int    `json:"bytes"`
-			GzipBytes  int    `json:"gzip_bytes"`
-			Offsets    []struct {
-				Offset int `json:"offset"`
-				Count  int `json:"count"`
-			} `json:"offsets"`
-		} `json:"full"`
-		Count    int `json:"count"`
-		Stations []struct {
-			ID               string `json:"id"`
-			Name             string `json:"name"`
-			StreamURL        string `json:"stream_url"`
-			UTCOffsetMinutes *int   `json:"utc_offset_minutes"`
-		} `json:"stations"`
-	}
-	if err := json.Unmarshal([]byte(readFile(t, "data/catalog.json")), &doc); err != nil {
-		t.Fatalf("data/catalog.json is not valid JSON: %v", err)
-	}
-	if doc.SchemaVersion != 1 {
-		t.Errorf("schema_version = %d, want 1", doc.SchemaVersion)
-	}
-	if doc.Count == 0 || doc.Count != len(doc.Stations) {
-		t.Fatalf("count = %d, len(stations) = %d: a fresh clone must ship a usable catalog", doc.Count, len(doc.Stations))
-	}
-
-	generated, err := time.Parse(time.RFC3339, doc.GeneratedAt)
-	if err != nil {
-		t.Errorf("generated_at %q is not RFC 3339: %v", doc.GeneratedAt, err)
-	}
-	expires, err := time.Parse(time.RFC3339, doc.ExpiresAt)
-	if err != nil {
-		t.Errorf("expires_at %q is not RFC 3339: %v", doc.ExpiresAt, err)
-	}
-	if !strings.HasSuffix(doc.GeneratedAt, "Z") || !strings.HasSuffix(doc.ExpiresAt, "Z") {
-		t.Errorf("timestamps must be UTC: %q / %q", doc.GeneratedAt, doc.ExpiresAt)
-	}
-	if !expires.After(generated) {
-		t.Errorf("expires_at %v is not after generated_at %v", expires, generated)
-	}
-
-	if doc.Variant != "" && doc.Variant != "limited" {
-		t.Errorf("variant = %q, want limited: the committed catalog is the default one", doc.Variant)
-	}
-	if doc.TotalCount != 0 && doc.TotalCount < doc.Count {
-		t.Errorf("total_count = %d is smaller than count = %d", doc.TotalCount, doc.Count)
-	}
-	if doc.GzipBytes == 0 {
-		t.Error("gzip_bytes is missing: the footer needs it to quote the download size")
-	}
-	if doc.Full != nil {
-		if doc.Full.Count == 0 || doc.Full.Bytes == 0 || doc.Full.GzipBytes == 0 || doc.Full.Version == "" {
-			t.Errorf("full block is incomplete: %+v", *doc.Full)
-		}
-		if doc.TotalCount != 0 && doc.Full.Count != doc.TotalCount {
-			t.Errorf("full.count = %d, total_count = %d: both describe the full catalog", doc.Full.Count, doc.TotalCount)
-		}
-		if doc.Full.Unresolved > doc.Full.Count {
-			t.Errorf("full.unresolved = %d is larger than full.count = %d", doc.Full.Unresolved, doc.Full.Count)
-		}
-		if len(doc.Full.Offsets) == 0 {
-			t.Error("full.offsets is empty: the footer needs the per-offset counts at a thin hour")
-		}
-		withOffset := 0
-		for _, entry := range doc.Full.Offsets {
-			if entry.Count < 1 {
-				t.Errorf("full.offsets has a %d-station entry at offset %d", entry.Count, entry.Offset)
-			}
-			withOffset += entry.Count
-		}
-		if want := doc.Full.Count - doc.Full.Unresolved; withOffset != want {
-			t.Errorf("full.offsets sums to %d, want %d (count minus unresolved)", withOffset, want)
-		}
-	}
-
-	// The default catalog is what most listeners see, so it must have something
-	// on air at every hour of the day and no station the page can never list.
-	sawHour := make([]bool, 24)
-	withoutZone := 0
-	for _, station := range doc.Stations {
-		if station.UTCOffsetMinutes == nil {
-			withoutZone++
-			continue
-		}
-		offset := *station.UTCOffsetMinutes
-		for h := 0; h < 24; h++ {
-			local := ((h*60+offset)%1440 + 1440) % 1440
-			if local >= 120 && local < 180 {
-				sawHour[h] = true
-			}
-		}
-	}
-	for h, ok := range sawHour {
-		if !ok {
-			t.Errorf("the default catalog has nothing on air at %02d:00 UTC: the list would be empty then", h)
-		}
-	}
-	if withoutZone > 0 {
-		t.Errorf("the default catalog holds %d station(s) without a usable timezone; Select is meant to leave them out", withoutZone)
-	}
-
-	for i, station := range doc.Stations {
-		if station.ID == "" || station.Name == "" {
-			t.Errorf("station %d has no id or name", i)
-		}
-		if !strings.HasPrefix(station.StreamURL, "https://") {
-			t.Errorf("station %s has a non-https stream: %q", station.ID, station.StreamURL)
-		}
-		if i > 3 {
-			break // a sample is enough to catch a broken format
 		}
 	}
 }

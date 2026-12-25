@@ -13,7 +13,7 @@ cmd/preview              tiny static server for local development
 internal/                API client, filtering, timezone resolution, output
 index.html + assets/     the site: page, styles, app.js, i18n.js, badge logo, favicon
 assets/flags/            nine tiny SVG flag icons for the language picker
-data/catalog.json        generated catalog (do not edit by hand)
+data/catalog.json        generated catalog (ignored by git; CI builds it)
 data/location_overrides.json  learned/manual station timezones
 docs/architecture.md     design, catalog schema, filter rules, CLI reference
 .nextsteps               what is planned next (deploy checklist, polish, ideas)
@@ -22,8 +22,8 @@ docs/architecture.md     design, catalog schema, filter rules, CLI reference
 ## Run it locally
 
 ```sh
-# 1. build the default catalog and the full one the toggle offers
-go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json -timeout 20m -v
+# 1. build the catalog (the whole pool takes several minutes and ~110 API requests)
+go run ./cmd/indexer -timeout 20m -v
 
 # 2. serve the site — fetch() needs http, not file://
 go run ./cmd/preview
@@ -32,14 +32,10 @@ go run ./cmd/preview
 
 `cmd/preview` is a small Go static file server (`-addr`, `-dir`) that also sends
 `Cache-Control: no-store` for JSON, so a regenerated catalog shows up on the
-page's next refresh. It serves `data/catalog-full.json` too, so the footer's
-full-catalog toggle works locally exactly as it does on GitHub Pages. Drop
-`-full-out` for a quick 2,000-station build: the page then offers no toggle
-(reading the whole pool takes about 6 minutes and 110 API requests).
+page's next refresh.
 
-Useful indexer flags: `-limit`, `-full-out`, `-ttl`, `-enrich N`, `-api`,
-`-discover`, `-v`. See [docs/architecture.md](docs/architecture.md) for the full
-table.
+Useful indexer flags: `-ttl`, `-enrich N`, `-api`, `-discover`, `-v`. See
+[docs/architecture.md](docs/architecture.md) for the full table.
 
 ## Tests
 
@@ -49,51 +45,45 @@ gofmt -l .
 go vet ./...
 ```
 
-## Limited catalog by default, full catalog on demand
+## One catalog, low-confidence stations on demand
 
-The page downloads one small file: `data/catalog.json`, the 2,000 most-clicked
-stations of the pool Radio Browser's health check accepts, with HTTPS streams in
-a browser-playable codec (~310 KB gzipped). The footer is a chooser: both
-catalogs are listed with their size, counts and build date —
+The page downloads one file: `data/catalog.json`, every healthy browser-playable
+HTTPS station Radio Browser reports with a known timezone (~43,100 stations,
+~13.9 MB in JSON, ~3.0 MB gzipped). Streaming audio costs about 1 MB per minute,
+so the catalog is a few minutes of listening, once a day — and it is kept in the
+browser's Cache Storage until it expires, so reloads and an open tab cost no
+data. CI builds the catalog twice a day and publishes it with the site; it is
+**never committed** (`.gitignore`), so the repository holds no station list.
 
-```
-Each catalog is renewed once a day with stations that passed the health check; the list shows the ones whose location is known. Your choice is remembered in this browser.
-Limited catalog (~310 KB): 2,000 of 46,784 stations, built 12/25/2026, 5:01:05 PM.
-Full catalog (~6 MB): 46,784 stations, built 12/25/2026, 5:01:05 PM.
-[ Using limited catalog ]   [ Load full catalog ]
-```
-
-— with the row in use tinted green and its button reading *Using …*.
-`Load full catalog` asks for confirmation, streams `data/catalog-full.json` with
-a progress bar and a Cancel button, and `Load limited catalog` switches back
-instantly.
-
-- Both catalogs are renewed once a day (the UTC date is the `version`), and the
-  downloaded files are kept in the browser's Cache Storage until they expire, so
-  a reload or an open tab costs no data — one download a day at most. Clearing
-  the browser data or `Clear saved data` drops that cache.
-- The default 2,000 are picked so the list is never empty: every UTC hour gets
-  its most-clicked stations first (a thin hour keeps all of them), then the rest
-  by clicks, and stations without a usable timezone stay in the full catalog
-  only. When fewer than 40 stations are on air, the page explains the quiet
-  slice — how many stations match 2:00 AM right now and that the catalog or the
-  current filters explain the rest — and, if the full catalog has more at that
-  hour, how many more. Estimated clocks (coordinates, or a multi-zone country's
-  default zone) carry a `≈` and a tooltip saying where the zone came from; a
-  station that only names a multi-zone country (Russia, Australia, …) is never
-  guessed and simply stays off the list.
-- 46,784 is the full catalog: of the 51,379 stations Radio Browser reports as
-  healthy and HTTPS, the local filter drops the HLS, playlist, unsupported-codec
-  and duplicate ones.
-- The full catalog holds ~46,900 stations: ~25 MB uncompressed, ~5.4 MB gzipped.
-  It comes out of the same indexer run, is published next to the default one and
-  is **never committed** (`.gitignore`), so the repository stays small.
-- The choice is a preference in this browser (`2amradio.catalog`); going back to
-  limited drops the cached ~25 MB full copy, and clearing the saved data brings
-  the limited catalog back.
-- A clone that never ran `-full-out` serves no full catalog: only the limited
-  row is shown. To self-host the full one, run
-  `go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json`.
+- **Confirmed clocks only by default.** Stations whose local time is a hard fact
+  (an ISO 3166-2 subdivision code or state, an override, or a single-zone
+  country) are listed. Stations whose timezone is only an *estimate* — read from
+  coordinates (`geo_estimate`) or taken from the default zone of a country that
+  spans several time zones (`country_default`: Spain, Portugal, Ukraine, Russia
+  is not one of them, …) — stay hidden until the **Low confidence (+N)** switch
+  in the list header is turned on. The switch shows live how many stations it
+  would add right now; its `ⓘ` tooltip (and its accessible label) explain what
+  counts as estimated.
+- **Estimated clocks are shown in amber** (rows and player) with a tooltip
+  saying where the zone came from: `estimated from coordinates` or `country
+  default — the exact region is unknown`. Favorites are always listed, even with
+  the switch off, so a saved station never disappears.
+- When only estimated stations are on air and the switch is off, the empty-state
+  line says so and how many are waiting.
+- A station that only names a multi-zone country, with no state and no
+  coordinates (e.g. “Russia” or “Australia” alone), is never given a guessed
+  clock: the indexer does not publish it at all.
+- When fewer than 40 stations are on air, the line under the list header says so
+  (`Quiet hour: only N stations match 2:00 AM right now…`).
+- The footer shows one line — `Catalog (~3.0 MB): 43,130 stations, built …` —
+  and the intro sentence explains that the catalog is renewed once a day with
+  stations that passed the health check and that only stations with a known
+  location are listed.
+- 43,130 of the 46,693 kept stations have a usable timezone; the other 3,563
+  are counted in the indexer log and reported by `-v` so `-enrich` or an
+  override can place them later.
+- The switch is a preference in this browser (`2amradio.lowconf`); clearing the
+  saved data turns it off and drops the cached catalog.
 
 ## Deploying
 
@@ -101,20 +91,15 @@ The site is published at <https://mauro-01.github.io/2amradio/> — a plain GitH
 Pages project page, no custom domain needed.
 
 `.github/workflows/catalog.yml` runs twice a day (and on demand, and on pushes
-that touch code or frontend files): it vets and tests, rebuilds the default
-catalog and the full catalog, commits only the default one and only when the
-station data actually changed, publishes both and deploys the site to GitHub
-Pages. Pull requests run the checks only; they never commit or deploy.
+that touch code or frontend files): it vets and tests, rebuilds the catalog from
+the whole pool, stages the site and deploys it to GitHub Pages. The catalog is a
+build artifact — it is never committed. If `-enrich` learns new timezone facts,
+those are committed in `data/location_overrides.json`. Pull requests run the
+checks only; they never commit or deploy.
 
-Two guards keep a bad run away from the live site:
-
-- the indexer runs with `-min-ratio 0.8`, so a partial API fetch (a page that
-  fails mid-pagination) cannot quietly publish a catalog with a fifth fewer
-  stations than the one already committed — the run goes red and the last good
-  catalog stays live. With the full catalog the guard watches `total_count`,
-  because a partial fetch still produces a perfect top-2,000;
-- only scheduled and manual runs may push, so a push-triggered run can never
-  loop on its own catalog commit.
+One guard keeps a bad run away from the live site: a page that fails
+mid-pagination fails the whole fetch, so a partial API read turns the run red
+without publishing anything and the last good deployment stays live.
 
 One manual step, once per repository: **Settings → Pages → Source → GitHub
 Actions**. Nothing else is needed; the workflow declares the permissions it uses.
@@ -129,9 +114,9 @@ Two GitHub behaviours are worth knowing, neither of which needs anything from
 you:
 
 - scheduled workflows are disabled automatically after 60 days without
-  repository activity; the catalog commits normally keep that timer fresh, and
-  if the Actions tab shows the workflow disabled, **Enable workflow** is the
-  whole fix;
+  repository activity. Code pushes (and learned-override commits) keep that
+  timer fresh; if the repository has been quiet for two months and the Actions
+  tab shows the workflow disabled, **Enable workflow** is the whole fix;
 - scheduled runs can be delayed or dropped at busy times. The page keeps using
   its cached catalog and re-checks it once a day (backing off when it is stale),
   so a missed run costs freshness, not a broken page; the next run repairs it.
@@ -147,10 +132,9 @@ run 2amradio, in increasing order of effort:
 
 | Want | Copy / run | Needs |
 |---|---|---|
-| **Look at it, statically** | `index.html`, `assets/`, `data/catalog.json` → any static host (nginx, Caddy, Netlify, S3, a USB stick) | nothing, no build |
-| **Look at it locally** | `go run ./cmd/preview` in the repo (serves the full catalog too, once built) | Go |
+| **Look at it, statically** | `index.html`, `assets/` and a generated `data/catalog.json` → any static host (nginx, Caddy, Netlify, S3, a USB stick) | the generated catalog file |
+| **Look at it locally** | `go run ./cmd/indexer` once, then `go run ./cmd/preview` | Go + network for the build |
 | **Refresh the data** | `go run ./cmd/indexer` | Go + network (Radio Browser API; `-api` picks mirrors) |
-| **Add the full catalog** | `go run ./cmd/indexer -limit 2000 -full-out data/catalog-full.json -timeout 20m` | Go + network |
 
 Guaranteed by `internal/site/site_test.go`, which fails `go test ./...` if any of
 these break:
@@ -161,8 +145,8 @@ these break:
   audio stream itself; the frontend never mentions `github.io` or any other
   external address — the only absolute links are the Radio Browser credit and
   the link to the project's own source on GitHub;
-- a committed `data/catalog.json` with stations, so a fresh clone works before
-  you ever run the indexer;
+- the generated catalog stays out of git (`.gitignore`), so a clone carries no
+  station list and the repository stays small;
 - `data/location_overrides.json` ships with the repo, so what we learned about
   station locations travels with it.
 
@@ -226,12 +210,12 @@ button.
   failing is soft red, and the station playing right now is green.
 
 Your **language** lives the same way (`2amradio.lang`), and so does the
-**catalog choice** (`2amradio.catalog`). The downloaded catalogs are kept in the
-browser's Cache Storage until they expire, so reloading costs no data. The
+**low-confidence switch** (`2amradio.lowconf`). The downloaded catalog is kept
+in the browser's Cache Storage until it expires, so reloading costs no data. The
 footer's **Clear saved data** button wipes *all five* keys — favorites, failing
-marks, hidden stations, language and the catalog choice — plus the cached
-catalogs, after asking first; the page then falls back to the browser's language
-and to the limited catalog.
+marks, hidden stations, language and the low-confidence switch — plus the
+cached catalog, after asking first; the page then falls back to the browser's
+language and to confirmed-time stations only.
 
 What this means in practice: none of it syncs between devices or browsers, a
 private window starts empty, and "Clear site data" wipes it. When self-hosting,
@@ -241,8 +225,11 @@ of the footer links the source repository on GitHub.
 
 ## How a station gets its timezone
 
-`override` (persisted/manual) → `subdivision` (ISO 3166-2) → `state` name →
+`override` (persisted/manual) → `subdivision` (ISO 3166-2; a documented
+split-state pocket can correct it from coordinates) → `state` name →
 `geo_estimate` (coordinates vs. reference cities) → `country` (single-zone
-countries) → `unknown`. Unknown stations are kept with an empty `timezone` so
-`-enrich N` or a manual entry in `data/location_overrides.json` can resolve them
-later without losing anything.
+countries, exact) → `country_default` (a multi-zone country's dominant zone, an
+estimate) → `unknown`. `geo_estimate` and `country_default` are the
+low-confidence stations the switch reveals; `unknown` stations are not published
+at all and are reported so `-enrich N` or a manual entry in
+`data/location_overrides.json` can resolve them later.

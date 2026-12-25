@@ -281,88 +281,6 @@ func TestFormatCountsSortsByCountThenName(t *testing.T) {
 	}
 }
 
-// writeCatalog stores a catalog whose only interesting fields are its counts.
-func writeCatalog(t *testing.T, path string, count, total int) {
-	t.Helper()
-	body := `{"schema_version":1,"count":` + strconv.Itoa(count)
-	if total > 0 {
-		body += `,"total_count":` + strconv.Itoa(total)
-	}
-	body += `,"stations":[]}`
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
-}
-
-// A partial API fetch returns fewer stations without an error, so the guard has
-// to stop it before it overwrites the good catalog.
-func TestCheckShrinkRefusesASuddenDrop(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "catalog.json")
-	writeCatalog(t, path, 1732, 0)
-
-	err := checkShrink(path, 450, 0, 0.8)
-	if err == nil {
-		t.Fatal("checkShrink allowed a catalog with 26% of the previous stations")
-	}
-	for _, want := range []string{"450", "1732"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not mention %s", err, want)
-		}
-	}
-}
-
-func TestCheckShrinkAllowsARefreshWithinTheRatio(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "catalog.json")
-	writeCatalog(t, path, 1732, 0)
-
-	for _, count := range []int{1732, 1700, 1400, 2000} {
-		if err := checkShrink(path, count, 0, 0.8); err != nil {
-			t.Errorf("checkShrink(%d) = %v, want nil", count, err)
-		}
-	}
-}
-
-func TestCheckShrinkAllowsAnEmptyCatalogToBeFilled(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "catalog.json")
-	writeCatalog(t, path, 0, 0)
-
-	if err := checkShrink(path, 10, 0, 0.8); err != nil {
-		t.Errorf("checkShrink = %v, want nil when there is nothing to shrink from", err)
-	}
-}
-
-// With a full fetch the default catalog is a perfect top-N even when the fetch
-// was cut short, so the guard has to watch total_count instead of count.
-func TestCheckShrinkGuardsTheTotalCount(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "catalog.json")
-	writeCatalog(t, path, 2000, 46000)
-
-	if err := checkShrink(path, 2000, 9000, 0.8); err == nil {
-		t.Fatal("checkShrink allowed the full catalog to shrink from 46000 to 9000 stations")
-	}
-	if err := checkShrink(path, 1990, 45000, 0.8); err != nil {
-		t.Errorf("checkShrink = %v, want nil for a refresh within the ratio", err)
-	}
-}
-
-// No usable baseline (first run, unreadable file): there is nothing to compare
-// against, so the write is allowed.
-func TestCheckShrinkWithoutABaseline(t *testing.T) {
-	dir := t.TempDir()
-	missing := filepath.Join(dir, "missing.json")
-	if err := checkShrink(missing, 5, 0, 0.8); err != nil {
-		t.Errorf("checkShrink(missing) = %v, want nil", err)
-	}
-
-	broken := filepath.Join(dir, "broken.json")
-	if err := os.WriteFile(broken, []byte("{not json"), 0o644); err != nil {
-		t.Fatalf("write %s: %v", broken, err)
-	}
-	if err := checkShrink(broken, 5, 0, 0.8); err != nil {
-		t.Errorf("checkShrink(broken) = %v, want nil", err)
-	}
-}
-
 func TestMirrorListUsesExplicitMirrors(t *testing.T) {
 	got := mirrorList(context.Background(), "https://one.test/, https://two.test", false, quietLog)
 	if len(got) != 2 || got[0] != "https://one.test" || got[1] != "https://two.test" {
@@ -410,9 +328,9 @@ func fakeMirror(t *testing.T, stations []radiobrowser.Station) *httptest.Server 
 	}))
 }
 
-// The default catalog is the top of the full one, and it carries enough
-// metadata about the full catalog for the page to offer the download.
-func TestRunWritesLimitedAndFullCatalogs(t *testing.T) {
+// The indexer writes one catalog: the resolved stations, ordered by popularity
+// bucket, with the download size recorded and the unresolved ones left out.
+func TestRunWritesSingleCatalog(t *testing.T) {
 	station := func(uuid, name string, clicks int) radiobrowser.Station {
 		return radiobrowser.Station{
 			UUID:        uuid,
@@ -436,104 +354,15 @@ func TestRunWritesLimitedAndFullCatalogs(t *testing.T) {
 
 	dir := t.TempDir()
 	outPath := filepath.Join(dir, "catalog.json")
-	fullPath := filepath.Join(dir, "catalog-full.json")
-	var stderr bytes.Buffer
-	err := run([]string{
-		"-api", server.URL,
-		"-out", outPath,
-		"-full-out", fullPath,
-		"-limit", "2",
-		"-overrides", filepath.Join(dir, "overrides.json"),
-		"-discover=false",
-	}, &stderr)
-	if err != nil {
-		t.Fatalf("run: %v (stderr: %s)", err, stderr.String())
-	}
-
-	limitedBytes, err := os.ReadFile(outPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", outPath, err)
-	}
-	fullBytes, err := os.ReadFile(fullPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", fullPath, err)
-	}
-
-	var limited, full catalog.Catalog
-	if err := json.Unmarshal(limitedBytes, &limited); err != nil {
-		t.Fatalf("limited catalog: %v", err)
-	}
-	if err := json.Unmarshal(fullBytes, &full); err != nil {
-		t.Fatalf("full catalog: %v", err)
-	}
-
-	if limited.Variant != catalog.VariantLimited || limited.Count != 2 || len(limited.Stations) != 2 {
-		t.Errorf("limited = variant %q, count %d, %d stations; want limited, 2, 2", limited.Variant, limited.Count, len(limited.Stations))
-	}
-	if limited.TotalCount != 3 {
-		t.Errorf("limited.total_count = %d, want 3", limited.TotalCount)
-	}
-	if limited.GzipBytes <= 0 || limited.GzipBytes >= len(limitedBytes) {
-		t.Errorf("limited.gzip_bytes = %d, want between 1 and the file size %d", limited.GzipBytes, len(limitedBytes))
-	}
-	if got := []string{limited.Stations[0].ID, limited.Stations[1].ID}; got[0] != "uuid-top" || got[1] != "uuid-mid" {
-		t.Errorf("limited stations = %v, want the two most clicked", got)
-	}
-	if full.Variant != catalog.VariantFull || full.Count != 3 || full.TotalCount != 3 {
-		t.Errorf("full = variant %q, count %d, total %d; want full, 3, 3", full.Variant, full.Count, full.TotalCount)
-	}
-	if limited.Full == nil {
-		t.Fatal("limited catalog has no full block")
-	}
-	if limited.Full.Count != full.Count || limited.Full.Bytes != len(fullBytes) {
-		t.Errorf("full block = %+v, want count %d and bytes %d", *limited.Full, full.Count, len(fullBytes))
-	}
-	if limited.Full.Version == "" || limited.Full.Version != full.Version || limited.Full.Version != limited.Version {
-		t.Errorf("versions: full block %q, full %q, limited %q", limited.Full.Version, full.Version, limited.Version)
-	}
-	if limited.Full.GzipBytes <= 0 || limited.Full.GzipBytes >= limited.Full.Bytes {
-		t.Errorf("full.gzip_bytes = %d, want between 1 and the uncompressed %d", limited.Full.GzipBytes, limited.Full.Bytes)
-	}
-	if limited.Full.Unresolved != 1 {
-		t.Errorf("full.unresolved = %d, want 1 (the station from a multi-zone country)", limited.Full.Unresolved)
-	}
-	if len(limited.Full.Offsets) != 1 || limited.Full.Offsets[0].Offset != 60 || limited.Full.Offsets[0].Count != 2 {
-		t.Errorf("full.offsets = %v, want the two German stations at offset 60", limited.Full.Offsets)
-	}
-	if strings.Count(string(fullBytes), "\n") != 1 {
-		t.Error("the full catalog is not written compactly")
-	}
-	if !strings.Contains(stderr.String(), "limited slice of 3 stations") {
-		t.Errorf("summary does not mention the full catalog size: %s", stderr.String())
-	}
-}
-
-// Without -full-out the indexer behaves as before: one catalog, no full block,
-// and no attempt to read the whole pool.
-func TestRunWithoutFullOutKeepsASingleCatalog(t *testing.T) {
-	server := fakeMirror(t, []radiobrowser.Station{{
-		UUID:        "uuid-a",
-		Name:        "A FM",
-		URL:         "https://example.test/a",
-		URLResolved: "https://example.test/a",
-		CountryCode: "DE",
-		Codec:       "MP3",
-		LastCheckOK: 1,
-		Clicks:      10,
-	}})
-	defer server.Close()
-
-	dir := t.TempDir()
-	outPath := filepath.Join(dir, "catalog.json")
 	var stderr bytes.Buffer
 	if err := run([]string{
 		"-api", server.URL,
 		"-out", outPath,
-		"-limit", "10",
 		"-overrides", filepath.Join(dir, "overrides.json"),
 		"-discover=false",
+		"-v",
 	}, &stderr); err != nil {
-		t.Fatalf("run: %v", err)
+		t.Fatalf("run: %v (stderr: %s)", err, stderr.String())
 	}
 
 	data, err := os.ReadFile(outPath)
@@ -544,10 +373,37 @@ func TestRunWithoutFullOutKeepsASingleCatalog(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("catalog: %v", err)
 	}
-	if doc.Full != nil {
-		t.Errorf("full block = %+v, want none without -full-out", *doc.Full)
+	if doc.SchemaVersion != catalog.SchemaVersion || doc.Count != 2 || len(doc.Stations) != 2 {
+		t.Errorf("catalog = schema %d, count %d, %d stations; want schema %d, 2, 2", doc.SchemaVersion, doc.Count, len(doc.Stations), catalog.SchemaVersion)
 	}
-	if doc.Variant != catalog.VariantLimited || doc.Count != 1 || doc.TotalCount != 1 {
-		t.Errorf("catalog = variant %q, count %d, total %d; want limited, 1, 1", doc.Variant, doc.Count, doc.TotalCount)
+	if got := []string{doc.Stations[0].ID, doc.Stations[1].ID}; got[0] != "uuid-top" || got[1] != "uuid-mid" {
+		t.Errorf("stations = %v, want the most clicked first", got)
+	}
+	if doc.GzipBytes <= 0 || doc.GzipBytes >= len(data) {
+		t.Errorf("gzip_bytes = %d, want between 1 and the file size %d", doc.GzipBytes, len(data))
+	}
+	for _, s := range doc.Stations {
+		if s.ID == "uuid-low" {
+			t.Error("the unresolved station was published")
+		}
+	}
+	if got, want := strings.Count(string(data), "\n"), len(doc.Stations)+10; got != want {
+		t.Errorf("catalog has %d newlines, want %d (envelope + one line per station)", got, want)
+	}
+	for _, want := range []string{`"schema_version": 2`, `"gzip_bytes": `, `"generated_at": `, `"expires_at": `} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("catalog JSON is missing %s", want)
+		}
+	}
+	for _, forbidden := range []string{`"variant"`, `"total_count"`, `"full"`} {
+		if strings.Contains(string(data), forbidden) {
+			t.Errorf("catalog still carries %s: %s", forbidden, data)
+		}
+	}
+	if !strings.Contains(stderr.String(), "unresolved: 1 station") {
+		t.Errorf("summary does not mention the unresolved station: %s", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "unresolved stations:") {
+		t.Errorf("verbose run does not list the unresolved station: %s", stderr.String())
 	}
 }

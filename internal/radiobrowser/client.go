@@ -113,10 +113,10 @@ func (c *Client) bases() []string {
 	return out
 }
 
-// FetchStations downloads up to Limit healthy HTTPS stations, paging through
-// the search endpoint. It returns the stations and the mirror that served them.
-// When a later page fails, the pages fetched so far are returned along with a
-// log line instead of an error.
+// FetchStations downloads healthy HTTPS stations, paging through the search
+// endpoint. It returns the stations and the mirror that served them. A page
+// that fails after every mirror was tried fails the whole fetch: a truncated
+// catalog is never returned as if it were complete.
 func (c *Client) FetchStations(ctx context.Context) ([]Station, string, error) {
 	var all []Station
 	seen := make(map[string]bool, c.pageSize)
@@ -138,11 +138,7 @@ func (c *Client) FetchStations(ctx context.Context) ([]Station, string, error) {
 
 		page, usedBase, err := c.fetchPage(ctx, offset, want)
 		if err != nil {
-			if len(all) == 0 {
-				return nil, "", err
-			}
-			c.log("radiobrowser: page at offset %d failed, keeping %d stations: %v", offset, len(all), err)
-			break
+			return nil, "", fmt.Errorf("page at offset %d: %w", offset, err)
 		}
 		base = usedBase
 		for _, s := range page {

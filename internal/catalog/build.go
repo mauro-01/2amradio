@@ -3,6 +3,7 @@ package catalog
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -10,67 +11,47 @@ import (
 	"github.com/mauro-01/2amradio/internal/radiobrowser"
 )
 
-// SchemaVersion identifies the catalog.json layout.
-const SchemaVersion = 1
+// SchemaVersion identifies the catalog.json layout: the single catalog whose
+// stations carry only the fields the page reads.
+const SchemaVersion = 2
 
-// Variant names published in the catalog envelope.
-const (
-	// VariantFull is the whole browser-playable pool: the file the toggle warns
-	// about and downloads on demand.
-	VariantFull = "full"
-	// VariantLimited is the default catalog: the most-clicked slice of the pool.
-	VariantLimited = "limited"
-)
-
-// DefaultTTL is how long a generated catalog stays fresh: one day, matching the
-// daily build version, so both catalogs are renewed once a day.
+// DefaultTTL is how long a generated catalog stays fresh: one day, so the
+// catalog is renewed once a day.
 const DefaultTTL = 24 * time.Hour
 
-// maxTags and maxLanguages keep metadata compact in the published catalog.
-const (
-	maxTags      = 10
-	maxLanguages = 8
-)
+// maxTags keeps metadata compact in the published catalog: the page shows the
+// first three tags of a row.
+const maxTags = 3
 
-// Station is one published station.
+// Station is one published station: only what the page reads.
 type Station struct {
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
 	StreamURL        string   `json:"stream_url"`
-	Homepage         string   `json:"homepage,omitempty"`
-	Favicon          string   `json:"favicon,omitempty"`
 	Country          string   `json:"country,omitempty"`
-	CountryCode      string   `json:"country_code,omitempty"`
-	SubdivisionCode  string   `json:"subdivision_code,omitempty"`
 	State            string   `json:"state,omitempty"`
-	Latitude         *float64 `json:"latitude,omitempty"`
-	Longitude        *float64 `json:"longitude,omitempty"`
-	Timezone         string   `json:"timezone"`
-	TimezoneSource   string   `json:"timezone_source"`
-	UTCOffsetMinutes *int     `json:"utc_offset_minutes"`
-	UTCOffset        *string  `json:"utc_offset"`
 	Tags             []string `json:"tags,omitempty"`
-	LanguageCodes    []string `json:"language_codes,omitempty"`
 	Codec            string   `json:"codec,omitempty"`
 	BitrateKbps      int      `json:"bitrate_kbps,omitempty"`
-	Clicks           int      `json:"clicks"`
+	Timezone         string   `json:"timezone"`
+	TimezoneSource   string   `json:"timezone_source"`
+	UTCOffsetMinutes int      `json:"utc_offset_minutes"`
+
+	// Never published: Clicks orders the stations by popularity and CountryCode
+	// lets the verbose unresolved listing name a place.
+	Clicks      int    `json:"-"`
+	CountryCode string `json:"-"`
 }
 
-// Catalog is the document written to data/catalog.json (the limited variant)
-// and to data/catalog-full.json (the full one).
+// Catalog is the document written to data/catalog.json.
 type Catalog struct {
-	SchemaVersion int       `json:"schema_version"`
-	GeneratedAt   string    `json:"generated_at"`
-	ExpiresAt     string    `json:"expires_at"`
-	Source        Source    `json:"source"`
-	Variant       string    `json:"variant,omitempty"`
-	Version       string    `json:"version,omitempty"`
-	TotalCount    int       `json:"total_count,omitempty"`
-	Full          *FullInfo `json:"full,omitempty"`
+	SchemaVersion int    `json:"schema_version"`
+	GeneratedAt   string `json:"generated_at"`
+	ExpiresAt     string `json:"expires_at"`
+	Source        Source `json:"source"`
 	// GzipBytes is the compressed size of this file, measured by the indexer:
-	// the footer quotes it so a listener on a metered connection knows what a
-	// page load costs. The field's own digits move the size by a few bytes, so
-	// the page rounds it.
+	// the footer quotes it so a listener knows what a page load costs. The
+	// field's own digits move the size by a few bytes, so the page rounds it.
 	GzipBytes int       `json:"gzip_bytes,omitempty"`
 	Count     int       `json:"count"`
 	Stations  []Station `json:"stations"`
@@ -82,41 +63,14 @@ type Source struct {
 	UserAgent string `json:"user_agent"`
 }
 
-// FullInfo describes the published full catalog. It is recorded on the limited
-// catalog so the page can tell the listener how large the download is, and
-// whether the copy it already holds is still current, without fetching it.
-// Bytes is the uncompressed size, which is what a progress bar can count
-// against (the host sends the body compressed, so Content-Length describes a
-// different quantity); GzipBytes is the size a CDN actually transfers, which is
-// the number worth quoting in a data-usage warning.
-// Unresolved is how many of the full catalog's stations still have no usable
-// timezone: the footer shows that number in the chooser without downloading
-// the file.
-type FullInfo struct {
-	Version    string `json:"version"`
-	Count      int    `json:"count"`
-	Unresolved int    `json:"unresolved"`
-	Bytes      int    `json:"bytes"`
-	GzipBytes  int    `json:"gzip_bytes"`
-	// Offsets counts how many stations of the full catalog share each UTC
-	// offset. The page sums the offsets that are at 2 AM right now to tell a
-	// listener how many more the full catalog would add at a thin hour.
-	Offsets []OffsetCount `json:"offsets,omitempty"`
-}
-
-// OffsetCount is how many stations of a catalog share one UTC offset.
-type OffsetCount struct {
-	Offset int `json:"offset"`
-	Count  int `json:"count"`
-}
-
 // Stats summarizes a build. It is logged, not published.
 type Stats struct {
-	Fetched    int
-	Kept       int
-	Unresolved int
-	Dropped    map[string]int
-	Sources    map[string]int
+	Fetched            int
+	Kept               int
+	Unresolved         int
+	UnresolvedStations []Station
+	Dropped            map[string]int
+	Sources            map[string]int
 }
 
 // BuildOptions controls Build.
@@ -128,9 +82,11 @@ type BuildOptions struct {
 	Overrides *Overrides
 }
 
-// Build filters the raw stations and assembles the catalog document.
-// generated_at and expires_at are always UTC so the frontend never depends on
-// when the job happened to run.
+// Build filters the raw stations, resolves their timezones and assembles the
+// catalog document. Stations without a usable timezone can never be listed, so
+// they stay out of the published file (they are counted in Stats and listed in
+// Stats.UnresolvedStations so a run can report them). generated_at and
+// expires_at are always UTC so the frontend never depends on when the job ran.
 func Build(raw []radiobrowser.Station, opts BuildOptions) (Catalog, Stats) {
 	now := opts.Now
 	if now.IsZero() {
@@ -149,58 +105,51 @@ func Build(raw []radiobrowser.Station, opts BuildOptions) (Catalog, Stats) {
 	for _, s := range kept {
 		res := Resolve(s, opts.Overrides)
 		stats.Sources[res.Source]++
-		if res.Timezone == "" {
-			stats.Unresolved++
-		}
 
 		st := Station{
-			ID:              s.UUID,
-			Name:            s.Name,
-			StreamURL:       s.URLResolved,
-			Homepage:        s.Homepage,
-			Favicon:         s.Favicon,
-			Country:         s.Country,
-			CountryCode:     s.CountryCode,
-			SubdivisionCode: res.SubdivisionCode,
-			State:           s.State,
-			Latitude:        s.GeoLat,
-			Longitude:       s.GeoLong,
-			Timezone:        res.Timezone,
-			TimezoneSource:  res.Source,
-			Tags:            limit(splitList(s.Tags), maxTags),
-			LanguageCodes:   limit(splitList(s.LanguageCodes), maxLanguages),
-			Codec:           s.Codec,
-			BitrateKbps:     s.Bitrate,
-			Clicks:          s.Clicks,
+			ID:             s.UUID,
+			Name:           s.Name,
+			StreamURL:      s.URLResolved,
+			Country:        s.Country,
+			State:          s.State,
+			Timezone:       res.Timezone,
+			TimezoneSource: res.Source,
+			Tags:           limit(splitList(s.Tags), maxTags),
+			Codec:          s.Codec,
+			BitrateKbps:    s.Bitrate,
+			Clicks:         s.Clicks,
+			CountryCode:    s.CountryCode,
 		}
 
-		if st.Latitude == nil || st.Longitude == nil {
-			if o, ok := opts.Overrides.Lookup(s.UUID); ok && o.Latitude != nil && o.Longitude != nil {
-				st.Latitude, st.Longitude = o.Latitude, o.Longitude
-			}
+		if res.Timezone == "" {
+			stats.Unresolved++
+			stats.UnresolvedStations = append(stats.UnresolvedStations, st)
+			continue
 		}
-
-		if res.Timezone != "" {
-			if minutes, ok := OffsetMinutes(res.Timezone, now); ok {
-				formatted := FormatOffset(minutes)
-				st.UTCOffsetMinutes = &minutes
-				st.UTCOffset = &formatted
-			} else {
-				// Unknown zone name (should not happen): keep the station, drop
-				// the unusable claim.
-				st.Timezone = ""
-				st.TimezoneSource = SourceUnknown
-			}
+		minutes, ok := OffsetMinutes(res.Timezone, now)
+		if !ok {
+			// Unknown zone name (should not happen): the station cannot be
+			// placed, so publish nothing about its clock.
+			stats.Sources[res.Source]--
+			stats.Sources[SourceUnknown]++
+			stats.Unresolved++
+			st.Timezone = ""
+			st.TimezoneSource = SourceUnknown
+			stats.UnresolvedStations = append(stats.UnresolvedStations, st)
+			continue
 		}
-
+		st.UTCOffsetMinutes = minutes
 		stations = append(stations, st)
 	}
 
-	// Deterministic ordering keeps the committed catalog diff small.
+	// Deterministic ordering, and the page's popularity rank: most-clicked
+	// bucket first, then name and id. Bucketing keeps the order stable from run
+	// to run, which keeps the published file (and any diff of it) small; the
+	// click counts themselves are not published.
 	sort.SliceStable(stations, func(i, j int) bool {
 		a, b := stations[i], stations[j]
-		if a.Clicks != b.Clicks {
-			return a.Clicks > b.Clicks
+		if ba, bb := clickBucket(a.Clicks), clickBucket(b.Clicks); ba != bb {
+			return ba > bb
 		}
 		an, bn := strings.ToLower(a.Name), strings.ToLower(b.Name)
 		if an != bn {
@@ -215,172 +164,110 @@ func Build(raw []radiobrowser.Station, opts BuildOptions) (Catalog, Stats) {
 		GeneratedAt:   now.Format(time.RFC3339),
 		ExpiresAt:     now.Add(ttl).Format(time.RFC3339),
 		Source:        Source{API: opts.API, UserAgent: opts.UserAgent},
-		Variant:       VariantFull,
-		Version:       VersionFor(now),
-		TotalCount:    len(stations),
 		Count:         len(stations),
 		Stations:      stations,
 	}
 	return cat, stats
 }
 
-// VersionFor returns the version stamp of a build at now: the UTC date. A
-// rebuild on the same day keeps the stamp, so a browser that already holds the
-// full catalog only downloads it again when the day actually changes.
-func VersionFor(now time.Time) string {
-	return now.UTC().Format("2006-01-02")
+// clickBucket maps a click count to a coarse popularity rank, so a handful of
+// extra clicks does not reshuffle the published order.
+func clickBucket(clicks int) int {
+	switch {
+	case clicks <= 0:
+		return 0
+	case clicks < 5:
+		return 1
+	case clicks < 25:
+		return 2
+	case clicks < 100:
+		return 3
+	case clicks < 500:
+		return 4
+	case clicks < 2000:
+		return 5
+	case clicks < 10000:
+		return 6
+	default:
+		return 7
+	}
 }
 
-// sparseHour is the bucket size below which a UTC hour keeps every station it
-// has in the default catalog instead of only the quota.
-const sparseHour = 50
-
-// hoursOfDay is the number of hourly buckets Select spreads its quota over.
-const hoursOfDay = 24
-
-// Select returns a copy of c holding at most n stations, marked as the limited
-// variant. Stations without a usable timezone are left out: the page could never
-// list them. Every UTC hour first gets the most-clicked stations whose local
-// clock reaches 02:00 in it — a whole hourly bucket when it is thin — so the
-// default catalog has something on air at any hour of the day; the remaining
-// slots go to the most-clicked stations overall. The (clicks, name, id) order is
-// kept and total_count still describes the full catalog.
-func Select(c Catalog, n int) Catalog {
-	if n <= 0 || n > len(c.Stations) {
-		n = len(c.Stations)
-	}
-	quota := n / (4 * hoursOfDay)
-	if quota < 1 {
-		quota = 1
-	}
-
-	sizes := make(map[int]int, hoursOfDay)
-	for _, s := range c.Stations {
-		if h := bucketHour(s); h >= 0 {
-			sizes[h]++
-		}
-	}
-
-	selected := make([]bool, len(c.Stations))
-	picked := 0
-	taken := make(map[int]int, hoursOfDay)
-	for i, s := range c.Stations {
-		if picked >= n {
-			break
-		}
-		h := bucketHour(s)
-		if h < 0 {
-			continue
-		}
-		limit := quota
-		if sizes[h] < sparseHour {
-			limit = sizes[h] // a thin hour keeps every station it has
-		}
-		if taken[h] >= limit {
-			continue
-		}
-		taken[h]++
-		selected[i] = true
-		picked++
-	}
-	for i, s := range c.Stations {
-		if picked >= n {
-			break
-		}
-		if selected[i] || bucketHour(s) < 0 {
-			continue
-		}
-		selected[i] = true
-		picked++
-	}
-
-	out := c
-	out.Stations = make([]Station, 0, picked)
-	for i, s := range c.Stations {
-		if selected[i] {
-			out.Stations = append(out.Stations, s)
-		}
-	}
-	out.Variant = VariantLimited
-	if out.TotalCount == 0 {
-		out.TotalCount = len(c.Stations)
-	}
-	out.Count = len(out.Stations)
-	return out
-}
-
-// bucketHour is the UTC hour in which a station's local clock reaches 02:00, or
-// -1 when the station has no usable timezone.
-func bucketHour(s Station) int {
-	if s.UTCOffsetMinutes == nil {
-		return -1
-	}
-	minutes := ((120-*s.UTCOffsetMinutes)%1440 + 1440) % 1440
-	return minutes / 60
-}
-
-// OffsetCounts groups stations by UTC offset, sorted by offset. Stations
-// without a usable timezone are left out: the page can never list them.
-func OffsetCounts(stations []Station) []OffsetCount {
-	counts := make(map[int]int, 32)
+// EmptyHours returns the UTC hours of the day in which no station's local clock
+// reaches 02:00, so the page would show an empty list then. The indexer logs it
+// as a coverage hint.
+func EmptyHours(stations []Station) []int {
+	covered := make([]bool, 24)
 	for _, s := range stations {
-		if s.UTCOffsetMinutes == nil {
-			continue
+		for h := 0; h < 24; h++ {
+			local := ((h*60+s.UTCOffsetMinutes)%1440 + 1440) % 1440
+			if local >= 120 && local < 180 {
+				covered[h] = true
+			}
 		}
-		counts[*s.UTCOffsetMinutes]++
 	}
-	offsets := make([]int, 0, len(counts))
-	for o := range counts {
-		offsets = append(offsets, o)
+	var empty []int
+	for h, ok := range covered {
+		if !ok {
+			empty = append(empty, h)
+		}
 	}
-	sort.Ints(offsets)
-	out := make([]OffsetCount, 0, len(offsets))
-	for _, o := range offsets {
-		out = append(out, OffsetCount{Offset: o, Count: counts[o]})
-	}
-	return out
+	return empty
 }
 
-// PublishFull records the published full catalog on a limited catalog: its
-// version (to decide whether a download is needed), its station count, how many
-// of those still lack a timezone, the uncompressed size the progress bar counts
-// against, the compressed size the listener is warned about and how many
-// stations it has per UTC offset.
-func PublishFull(limited *Catalog, full Catalog, bytes, gzipBytes, unresolved int, offsets []OffsetCount) {
-	limited.Full = &FullInfo{
-		Version:    full.Version,
-		Count:      full.Count,
-		Unresolved: unresolved,
-		Bytes:      bytes,
-		GzipBytes:  gzipBytes,
-		Offsets:    offsets,
-	}
-}
-
-// MarshalCompact renders the catalog as a single line with a trailing newline.
-// The full catalog is downloaded by the browser and never read by a human, so
-// indentation would only cost bytes and parse time.
-func MarshalCompact(c Catalog) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(c); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-// Marshal renders the catalog as indented JSON with a trailing newline. HTML
-// escaping is disabled so stream URLs and station names stay readable.
+// Marshal renders the catalog with one station per line: the envelope stays
+// readable, each station is a compact JSON object on its own line, and gzip
+// (and any diff of the file) handles the layout well. HTML escaping is disabled
+// so stream URLs and station names stay readable.
 func Marshal(c Catalog) ([]byte, error) {
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(c); err != nil {
+	buf.WriteString("{\n")
+	fmt.Fprintf(&buf, "  \"schema_version\": %d,\n", c.SchemaVersion)
+	generated, err := marshalCompact(c.GeneratedAt)
+	if err != nil {
 		return nil, err
 	}
+	fmt.Fprintf(&buf, "  \"generated_at\": %s,\n", generated)
+	expires, err := marshalCompact(c.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(&buf, "  \"expires_at\": %s,\n", expires)
+	source, err := marshalCompact(c.Source)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(&buf, "  \"source\": %s,\n", source)
+	if c.GzipBytes > 0 {
+		fmt.Fprintf(&buf, "  \"gzip_bytes\": %d,\n", c.GzipBytes)
+	}
+	fmt.Fprintf(&buf, "  \"count\": %d,\n", c.Count)
+	buf.WriteString("  \"stations\": [\n")
+	for i, s := range c.Stations {
+		line, err := marshalCompact(s)
+		if err != nil {
+			return nil, err
+		}
+		buf.WriteString("    ")
+		buf.Write(line)
+		if i < len(c.Stations)-1 {
+			buf.WriteByte(',')
+		}
+		buf.WriteByte('\n')
+	}
+	buf.WriteString("  ]\n}\n")
 	return buf.Bytes(), nil
+}
+
+// marshalCompact renders one value as single-line JSON without HTML escaping.
+func marshalCompact(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSpace(buf.Bytes()), nil
 }
 
 func limit(values []string, n int) []string {

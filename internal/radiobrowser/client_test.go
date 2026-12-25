@@ -153,6 +153,27 @@ func TestFetchErrorsWhenAllMirrorsFail(t *testing.T) {
 	}
 }
 
+// A page that fails mid-pagination must fail the fetch instead of returning a
+// truncated catalog as if it were the whole pool.
+func TestFetchFailsWhenALaterPageFails(t *testing.T) {
+	m := newMirror(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("offset") == "0" {
+			fmt.Fprint(w, stationJSON("a", "Alpha"))
+			return
+		}
+		http.Error(w, "boom", http.StatusServiceUnavailable)
+	}))
+
+	c := New(Options{BaseURLs: []string{m.URL}, PageSize: 1})
+	stations, _, err := c.FetchStations(context.Background())
+	if err == nil {
+		t.Fatalf("FetchStations returned %d stations and no error, want a failure", len(stations))
+	}
+	if !strings.Contains(err.Error(), "offset 1") {
+		t.Errorf("error %q should say which page failed", err)
+	}
+}
+
 func TestFetchFallsBackOnTimeout(t *testing.T) {
 	slow := newMirror(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(300 * time.Millisecond)

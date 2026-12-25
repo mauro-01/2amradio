@@ -8,7 +8,6 @@ package main
 import (
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -39,16 +38,13 @@ func run(args []string, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 
 	out := fs.String("out", "data/catalog.json", "path of the catalog to write")
-	fullOut := fs.String("full-out", "", "path of the full catalog to also write (fetches the whole pool)")
 	overridesPath := fs.String("overrides", "data/location_overrides.json", "path of the persisted location overrides")
-	limit := fs.Int("limit", 2000, "maximum number of stations the default catalog keeps")
 	pageSize := fs.Int("pagesize", 500, "stations requested per API page")
 	ttl := fs.Duration("ttl", catalog.DefaultTTL, "how long the catalog stays fresh")
-	timeout := fs.Duration("timeout", 90*time.Second, "overall time budget")
+	timeout := fs.Duration("timeout", 20*time.Minute, "overall time budget (the whole pool takes several minutes)")
 	api := fs.String("api", "", "comma-separated Radio Browser mirrors (skips discovery)")
 	discover := fs.Bool("discover", true, "ask the API for the current mirror list")
 	enrichMax := fs.Int("enrich", 0, "geocoder lookup budget per run for unresolved stations (0 disables)")
-	minRatio := fs.Float64("min-ratio", 0, "refuse to write a catalog smaller than this fraction of the existing one (0 disables)")
 	verbose := fs.Bool("v", false, "log progress to stderr")
 
 	if err := fs.Parse(args); err != nil {
@@ -70,20 +66,11 @@ func run(args []string, stderr io.Writer) error {
 	}
 	logf("loaded %d location overrides from %s", overrides.Len(), *overridesPath)
 
-	// -limit caps how much of the API we read. With -full-out the whole pool has
-	// to be fetched: the full catalog is the pool, and the default catalog is
-	// just its first -limit stations.
-	fetchLimit := *limit
-	if *fullOut != "" {
-		fetchLimit = 0
-	}
-
 	bases := mirrorList(ctx, *api, *discover, logf)
 	client := radiobrowser.New(radiobrowser.Options{
 		BaseURLs:  bases,
 		UserAgent: radiobrowser.DefaultUserAgent,
 		PageSize:  *pageSize,
-		Limit:     fetchLimit,
 		Logf:      logf,
 	})
 
@@ -107,7 +94,7 @@ func run(args []string, stderr io.Writer) error {
 		}
 	}
 
-	full, stats := catalog.Build(raw, catalog.BuildOptions{
+	cat, stats := catalog.Build(raw, catalog.BuildOptions{
 		Now:       now,
 		TTL:       *ttl,
 		API:       usedBase,
@@ -115,32 +102,11 @@ func run(args []string, stderr io.Writer) error {
 		Overrides: overrides,
 	})
 
-	// The default catalog is a slice of the full one that always has something on
-	// air: the most-clicked stations of every UTC hour first, then the rest by
-	// clicks. When no full catalog is published the file simply has no "full"
-	// block, and the page shows no chooser.
-	cat := catalog.Select(full, *limit)
-	if *fullOut != "" {
-		fullData, err := catalog.MarshalCompact(full)
-		if err != nil {
-			return fmt.Errorf("marshal full catalog: %w", err)
-		}
-		if err := catalog.WriteFileAtomic(*fullOut, fullData); err != nil {
-			return fmt.Errorf("write full catalog: %w", err)
-		}
-		gzBytes, err := gzipSize(fullData)
-		if err != nil {
-			return fmt.Errorf("measure full catalog: %w", err)
-		}
-		catalog.PublishFull(&cat, full, len(fullData), gzBytes, stats.Unresolved, catalog.OffsetCounts(full.Stations))
-		logf("full catalog: %d stations, %d bytes (%d gzipped) -> %s", full.Count, len(fullData), gzBytes, *fullOut)
-	}
-
 	data, err := catalog.Marshal(cat)
 	if err != nil {
 		return fmt.Errorf("marshal catalog: %w", err)
 	}
-	// The manifest quotes its own download size, so it records it: measured once
+	// The catalog quotes its own download size, so it records it: measured once
 	// without the field, then written with it (a handful of bytes apart, which
 	// the page rounds away).
 	size, err := gzipSize(data)
@@ -151,61 +117,19 @@ func run(args []string, stderr io.Writer) error {
 	if data, err = catalog.Marshal(cat); err != nil {
 		return fmt.Errorf("marshal catalog: %w", err)
 	}
-	if *minRatio > 0 {
-		if err := checkShrink(*out, cat.Count, cat.TotalCount, *minRatio); err != nil {
-			return err
-		}
-	}
 	if err := catalog.WriteFileAtomic(*out, data); err != nil {
 		return fmt.Errorf("write catalog: %w", err)
 	}
 
 	printSummary(stderr, *out, cat, stats)
-	if *fullOut != "" {
-		fmt.Fprintf(stderr, "full catalog: %d stations -> %s\n", full.Count, *fullOut)
-	}
 	if *verbose {
-		printUnresolved(stderr, cat, 25)
+		printUnresolved(stderr, stats.UnresolvedStations, 25)
 	}
 	return nil
 }
 
-// checkShrink refuses to overwrite a catalog with one that is much smaller.
-// FetchStations returns the pages fetched so far when a later page fails, so a
-// partial fetch is a smaller catalog with no error attached; publishing that
-// would shrink the live site until the next run and leave a misleading commit
-// behind. minRatio is the smallest acceptable fraction of the previous count
-// (0.8 = a drop of more than 20% is refused). A missing or unreadable catalog
-// has no baseline to compare against and is always allowed.
-//
-// The guard compares total_count when both files carry one: with a full fetch
-// the default catalog is a perfect top-N even when the fetch was partial, so
-// the default count alone would always look healthy while the full catalog was
-// silently truncated.
-func checkShrink(path string, count, total int, minRatio float64) error {
-	prev, ok := previousCounts(path)
-	if !ok {
-		return nil
-	}
-	prevValue := prev.TotalCount
-	if prevValue == 0 {
-		prevValue = prev.Count
-	}
-	curValue := total
-	if curValue == 0 {
-		curValue = count
-	}
-	if prevValue == 0 {
-		return nil
-	}
-	if float64(curValue) >= float64(prevValue)*minRatio {
-		return nil
-	}
-	return fmt.Errorf("%s has %d stations, below %.0f%% of the previous %d: refusing to write it (the fetch was probably partial; re-run, or lower -min-ratio if the drop is real)", path, curValue, minRatio*100, prevValue)
-}
-
 // gzipSize reports how large data is after gzip, which is roughly what a CDN
-// sends and therefore the number the listener is warned about.
+// sends and therefore the number the footer quotes.
 func gzipSize(data []byte) (int, error) {
 	var counter byteCounter
 	zw := gzip.NewWriter(&counter)
@@ -224,26 +148,6 @@ type byteCounter int
 func (b *byteCounter) Write(p []byte) (int, error) {
 	*b += byteCounter(len(p))
 	return len(p), nil
-}
-
-// catalogCounts is the part of a published catalog the shrink guard reads.
-type catalogCounts struct {
-	Count      int `json:"count"`
-	TotalCount int `json:"total_count"`
-}
-
-// previousCounts reads the station counts of the catalog already at path. It
-// reports false when there is no readable catalog to compare against.
-func previousCounts(path string) (catalogCounts, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return catalogCounts{}, false
-	}
-	var doc catalogCounts
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return catalogCounts{}, false
-	}
-	return doc, true
 }
 
 // mirrorList returns the mirrors to try: explicit -api values, otherwise the
@@ -398,21 +302,18 @@ func printSummary(w io.Writer, out string, cat catalog.Catalog, stats catalog.St
 		dropped += n
 	}
 	fmt.Fprintf(w, "catalog: %d stations -> %s\n", cat.Count, out)
-	if cat.TotalCount > cat.Count {
-		fmt.Fprintf(w, "  limited slice of %d stations in the full catalog\n", cat.TotalCount)
-	}
 	fmt.Fprintf(w, "  generated_at %s, expires_at %s\n", cat.GeneratedAt, cat.ExpiresAt)
 	fmt.Fprintf(w, "  fetched %d, kept %d, dropped %d (%s)\n", stats.Fetched, stats.Kept, dropped, formatCounts(stats.Dropped))
 	fmt.Fprintf(w, "  timezone sources: %s\n", formatCounts(stats.Sources))
-	fmt.Fprintf(w, "  unresolved: %d station(s) have no timezone yet\n", stats.Unresolved)
+	fmt.Fprintf(w, "  unresolved: %d station(s) have no timezone and are not published\n", stats.Unresolved)
+	if hours := catalog.EmptyHours(cat.Stations); len(hours) > 0 {
+		fmt.Fprintf(w, "  warning: nothing on air at UTC hour(s) %s\n", joinInts(hours))
+	}
 }
 
-func printUnresolved(w io.Writer, cat catalog.Catalog, max int) {
+func printUnresolved(w io.Writer, stations []catalog.Station, max int) {
 	shown := 0
-	for _, s := range cat.Stations {
-		if s.TimezoneSource != catalog.SourceUnknown {
-			continue
-		}
+	for _, s := range stations {
 		if shown == 0 {
 			fmt.Fprintln(w, "  unresolved stations:")
 		}
@@ -430,6 +331,14 @@ func printUnresolved(w io.Writer, cat catalog.Catalog, max int) {
 		fmt.Fprintf(w, "  - %s (%s) [%s]\n", s.Name, place, s.ID)
 		shown++
 	}
+}
+
+func joinInts(values []int) string {
+	parts := make([]string, len(values))
+	for i, v := range values {
+		parts[i] = fmt.Sprintf("%02d", v)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func formatCounts(counts map[string]int) string {

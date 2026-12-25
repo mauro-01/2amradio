@@ -78,6 +78,9 @@
           <div class="list-head-right">
             <span class="boundary" id="boundary" hidden></span>
             <span class="count" id="count"></span>
+            <button class="hidden-toggle" id="lowconf-toggle" type="button" aria-pressed="false" hidden>
+              <span id="lowconf-label"></span><span class="info-icon" aria-hidden="true"> ⓘ</span>
+            </button>
             <button class="hidden-toggle" id="fav-toggle" type="button" hidden></button>
             <button class="hidden-toggle" id="hidden-toggle" type="button" hidden></button>
           </div>
@@ -103,24 +106,10 @@
       <footer class="footer">
         <div class="footer-section">
           <p class="meta" id="catalog-intro" data-i18n="catalog_intro">
-            Each catalog is renewed once a day with stations that passed the health check; the
-            list shows the ones whose location is known. Your choice is remembered in this browser.
+            The catalog is renewed once a day with stations that passed the health check; the
+            list shows the ones whose location is known.
           </p>
-          <p class="meta catalog-row" id="catalog-row-limited" hidden></p>
-          <p class="meta catalog-row" id="catalog-row-full" hidden></p>
-          <p class="meta" id="catalog-status" role="status" hidden></p>
-          <progress
-            class="catalog-progress"
-            id="catalog-progress"
-            max="1"
-            value="0"
-            hidden
-          ></progress>
-          <div class="catalog-actions">
-            <button class="catalog-button" id="catalog-toggle-limited" type="button" hidden></button>
-            <button class="catalog-button" id="catalog-toggle-full" type="button" hidden></button>
-            <button class="catalog-button" id="catalog-cancel" type="button" hidden></button>
-          </div>
+          <p class="meta catalog-row" id="catalog-line" hidden></p>
         </div>
 
         <div class="footer-section footer-about">
@@ -135,8 +124,8 @@
           <details class="storage">
             <summary data-i18n="storage_summary">Where is my data stored?</summary>
             <p class="meta" data-i18n="storage_body">
-              Favorites (★), hidden stations, “Failing” marks, your language and the catalog
-              choice are kept only in this browser.
+              Favorites (★), hidden stations, “Failing” marks, the low-confidence switch, your
+              language and the cached catalog are kept only in this browser.
             </p>
             <p class="meta" id="storage-counts"></p>
             <button class="storage-clear" id="clear-storage" type="button" data-i18n="clear_saved">
