@@ -928,9 +928,7 @@ function renderNotice() {
     el.noticeCountdown.hidden = !closing;
 
     const added = favorites.has(rolloverNotice.id);
-    el.noticeAdd.textContent = added
-      ? t('rollover_added')
-      : t('rollover_add_favorite', { name: rolloverNotice.name });
+    el.noticeAdd.textContent = added ? t('rollover_added') : t('rollover_add_favorite');
     el.noticeAdd.disabled = added;
     const closeLabel = t('title_close_notice');
     el.noticeClose.title = closeLabel;

@@ -58,7 +58,7 @@ export const MESSAGES = {
       "other": "Radio list is updating in {n} minutes"
     },
     "rollover_notice": "Was playing: {name} — it is now 3:00 there.",
-    "rollover_add_favorite": "Add {name} to favorites",
+    "rollover_add_favorite": "Add to favorites",
     "rollover_added": "★ Saved to favorites",
     "rollover_closing": "Closing in {n} s",
     "failing_you_marked": "Failing — you marked this {age}.",
@@ -160,7 +160,7 @@ export const MESSAGES = {
       "other": "La lista de radios se actualiza en {n} minutos"
     },
     "rollover_notice": "Sonaba: {name} — allí son ahora las 3:00.",
-    "rollover_add_favorite": "Añadir {name} a favoritas",
+    "rollover_add_favorite": "Añadir a favoritas",
     "rollover_added": "★ Guardada en favoritas",
     "rollover_closing": "Se cierra en {n} s",
     "failing_you_marked": "Fallo — la marcaste {age}.",
@@ -262,7 +262,7 @@ export const MESSAGES = {
       "other": "A lista de rádios atualiza em {n} minutos"
     },
     "rollover_notice": "Estava tocando: {name} — lá são agora 3:00 da manhã.",
-    "rollover_add_favorite": "Adicionar {name} às favoritas",
+    "rollover_add_favorite": "Adicionar às favoritas",
     "rollover_added": "★ Salva nas favoritas",
     "rollover_closing": "Fecha em {n} s",
     "failing_you_marked": "Falha — você marcou {age}.",
@@ -364,7 +364,7 @@ export const MESSAGES = {
       "other": "La liste des radios se met à jour dans {n} minutes"
     },
     "rollover_notice": "Vous écoutiez : {name} — il est maintenant 3 h du matin là-bas.",
-    "rollover_add_favorite": "Ajouter {name} aux favoris",
+    "rollover_add_favorite": "Ajouter aux favoris",
     "rollover_added": "★ Ajoutée aux favoris",
     "rollover_closing": "Fermeture dans {n} s",
     "failing_you_marked": "Échec — vous l'avez signalée {age}.",
@@ -466,7 +466,7 @@ export const MESSAGES = {
       "other": "Die Senderliste wird in {n} Minuten aktualisiert"
     },
     "rollover_notice": "Lief gerade: {name} — dort ist es jetzt 3:00 Uhr.",
-    "rollover_add_favorite": "{name} zu Favoriten hinzufügen",
+    "rollover_add_favorite": "Zu Favoriten hinzufügen",
     "rollover_added": "★ In Favoriten gespeichert",
     "rollover_closing": "Schließt in {n} s",
     "failing_you_marked": "Fehler — von dir markiert {age}.",
@@ -568,7 +568,7 @@ export const MESSAGES = {
       "other": "L'elenco delle radio si aggiorna tra {n} minuti"
     },
     "rollover_notice": "Stavi ascoltando: {name} — lì sono ora le 3:00 di notte.",
-    "rollover_add_favorite": "Aggiungi {name} ai preferiti",
+    "rollover_add_favorite": "Aggiungi ai preferiti",
     "rollover_added": "★ Salvata nei preferiti",
     "rollover_closing": "Si chiude tra {n} s",
     "failing_you_marked": "Guasto — l'hai segnalata {age}.",
@@ -670,7 +670,7 @@ export const MESSAGES = {
       "other": "방송 목록이 {n}분 후 갱신됩니다"
     },
     "rollover_notice": "재생 중이던 방송: {name} — 그곳은 이제 새벽 3시입니다.",
-    "rollover_add_favorite": "{name}을(를) 즐겨찾기에 추가",
+    "rollover_add_favorite": "즐겨찾기에 추가",
     "rollover_added": "★ 즐겨찾기에 저장됨",
     "rollover_closing": "{n}초 후 닫힘",
     "failing_you_marked": "고장 — {age}에 표시함.",
@@ -772,7 +772,7 @@ export const MESSAGES = {
       "other": "局のリストは {n} 分後に更新されます"
     },
     "rollover_notice": "再生していた局: {name} — 現地は午前3時になりました。",
-    "rollover_add_favorite": "{name} をお気に入りに追加",
+    "rollover_add_favorite": "お気に入りに追加",
     "rollover_added": "★ お気に入りに保存済み",
     "rollover_closing": "{n}秒後に閉じます",
     "failing_you_marked": "不具合 — {age}に印を付けました。",
@@ -878,7 +878,7 @@ export const MESSAGES = {
       "other": "Список станций обновится через {n} минуты"
     },
     "rollover_notice": "Играла станция: {name} — там уже 3:00 ночи.",
-    "rollover_add_favorite": "Добавить {name} в избранное",
+    "rollover_add_favorite": "Добавить в избранное",
     "rollover_added": "★ В избранном",
     "rollover_closing": "Закроется через {n} с",
     "failing_you_marked": "Не работает — вы отметили {age}.",

@@ -250,8 +250,8 @@ the app also schedules a timer for the exact next change:
 - When the playing station's own clock leaves the window, `rollover()` stops the
   audio, clears the player, resets the view state and the list starts fresh. A
   persistent notice reads `Was playing: {name} — it is now 3:00 there.` with
-  **Add {name} to favorites** (which turns into `★ Saved to favorites` once
-  clicked) and a `×` close button; it stays until dismissed or until a new
+  **Add to favorites** (which turns into `★ Saved to favorites` once clicked)
+  and a `×` close button; it stays until dismissed or until a new
   station is played. When another station starts, the notice counts down
   (`Closing in N s`) for `ROLLOVER_CLOSE_MS` (10 s) and closes on its own; the
   `×` still closes it at once. Saved data is untouched and the page stays silent
