@@ -16,7 +16,7 @@ internal/catalog              filtering, normalization, timezone/geo resolution,
 internal/geocode              optional Nominatim lookup for unknown stations
 internal/site                 guard tests for the self-hosting promise
 index.html                     the page (no build step)
-assets/app.js, styles.css      catalog loading, 2–3 AM selection, paging, autoplay, <audio>
+assets/app.js, styles.css      catalog loading, 2–3 AM selection, paging, <audio>
 assets/i18n.js                 nine-language table (strict JSON) + t()/translateDocument()
 assets/flags/*.svg             nine hand-written 20×14 flag icons for the language picker
 assets/logo.png, favicon.png   the badge (192 px, transparent) and the 64 px favicon
@@ -216,16 +216,15 @@ the app also schedules a timer for the exact next change:
 - When the playing station's own clock leaves the window, `rollover()` stops the
   audio, clears the player, resets the view state and the list starts fresh with
   a 10 s notice (`… it is 3:00 AM there — starting a fresh list`). Saved data is
-  untouched. With autoplay ticked, the fresh list is followed by a new random
-  station straight away; with it unticked the page stays silent.
+  untouched and the page stays silent until the listener picks a station again.
 - `scheduleBoundary()` fires `tick()` on the boundary; the 30 s tick and the
   `visibilitychange` handler are safety nets for throttled background tabs.
 
 ## Local state (browser only)
 
 There is no shared report store and no issue tracker. Three keys hold station
-marks, all shaped `{"<stationuuid>": {"at": <epoch ms>}}`, and two hold
-preferences, shaped `{"code"|"enabled", "at": <epoch ms>}`:
+marks, all shaped `{"<stationuuid>": {"at": <epoch ms>}}`, and one holds a
+preference, shaped `{"code", "at": <epoch ms>}`:
 
 | Key | What it does |
 |---|---|
@@ -233,7 +232,6 @@ preferences, shaped `{"code"|"enabled", "at": <epoch ms>}`:
 | `2amradio.failing` | red `Failing — …` box, then amber after 48 h (`FAILING_FRESH_MS`) with a **Dismiss** link |
 | `2amradio.hidden` | removes a station from the list, with a `Show N hidden` toggle |
 | `2amradio.lang` | the language picked in the header; absent means "follow `navigator.languages`" |
-| `2amradio.autoplay` | the opt-in autoplay flag; absent or `enabled: false` means never autoplay |
 
 Rules:
 
@@ -247,10 +245,9 @@ Rules:
   then by how soon they come back.
 - Stations are never removed or reordered by the site because of a mark; the
   catalog knows nothing about them.
-- **Language and autoplay** are preferences, not marks, and each has its own
-  control in the header. `Clear saved data` removes **all five** keys after a
-  confirmation that says so; the page then falls back to `navigator.languages`
-  and autoplay goes back to off.
+- **Language** is a preference, not a mark, and has its own control in the
+  header. `Clear saved data` removes **all four** keys after a confirmation
+  that says so; the page then falls back to `navigator.languages`.
 - The footer explains all of this *in the page* ("Where is my data stored?",
   live counts, `Clear saved data`), because the data is per browser and per
   origin: clearing site data, another browser/device, a private window or a
@@ -294,9 +291,9 @@ Enforced by `internal/site/site_test.go`:
 HTML/CSS/JS, no build step, no dependencies:
 
 - the header is the badge (`assets/logo.png`, 192 px, transparent, `alt`
-  carrying the name) with the tagline beside it, and the language picker plus
-  the autoplay checkbox in a tools cluster that wraps under the tagline on
-  narrow screens. The picker is a small ARIA listbox (`role="listbox"`,
+  carrying the name) with the tagline beside it, and the language picker in a
+  tools cluster that wraps under the tagline on narrow screens. The picker is a
+  small ARIA listbox (`role="listbox"`,
   `aria-expanded`, arrow/Home/End/Enter/Escape handling, click-outside close)
   because a native `<select>` cannot show an icon per option; each option is a
   20×14 SVG from `assets/flags/`;
@@ -307,13 +304,6 @@ HTML/CSS/JS, no build step, no dependencies:
   so no URL literal lives in the script; the language defaults to
   `navigator.languages`, an explicit choice is stored and wins, and
   `<html lang>` is updated so screen readers follow it;
-- autoplay is opt-in: `maybeAutoplay()` runs from `tick()` and does nothing
-  unless the box is ticked; when it is, a random station (skipping hidden and
-  locally failing ones, and not repeating the previous pick) is played on
-  arrival and again after the 03:00 rollover. A `NotAllowedError` from
-  `audio.play()` means the browser wants a gesture, so the page shows the
-  "blocked the sound — press start" card and that click is the gesture;
-
 - fetches `data/catalog.json` with `cache: 'no-store'`;
 - computes each station's local time from its IANA `timezone` with
   `Intl.DateTimeFormat` (one cached formatter per zone), falling back to
@@ -325,18 +315,20 @@ HTML/CSS/JS, no build step, no dependencies:
   `Previous` / `Page N of M` / `Next`, the current page clamped rather than
   reset on each tick and reset to 1 only when the view changes. With `★ only`
   the list is every resolvable favorite instead, off-air ones included as
-  described in *Local state*; **Another station** and autoplay only ever pick
-  live entries; nothing is shown when there is nothing to list;
+  described in *Local state*; **Another station** only ever picks live entries;
+  nothing is shown when there is nothing to list;
 - plays the selected `stream_url` in a single `<audio>` element, with
   "Connecting… / On air. / That stream could not be played" states, a
   "Another station" button and a re-render every 30 s so the list follows the
-  clock;
+  clock; rows are colour-coded by state — a favorite not playing is gold, a
+  station marked failing is soft red, and the station playing right now is
+  green;
 - shows a countdown (`updates in N min`) and, in the last five minutes, the
   banner `Radio list is updating in 5 minutes`; at 03:00 local of the playing
   station the session rolls over (audio stops, player closes, fresh list) — see
   *Rollover at 03:00*;
 - lets a listener star a station as a **favorite**, mark it **Failing**, retry
-  it, **Hide** it, filter to `★ only`, and clear *everything* (all five keys)
+  it, **Hide** it, filter to `★ only`, and clear *everything* (all four keys)
   from the footer's "Where is my data stored?" block — all `localStorage`, see
   *Local state*; the footer ends with a link to the source on GitHub;
 - refreshes the catalog when `expires_at` passes (and on tab focus if stale),

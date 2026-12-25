@@ -30,12 +30,9 @@ const RETRY_MS = 60_000;
 const HIDDEN_KEY = '2amradio.hidden';
 const FAILING_KEY = '2amradio.failing';
 const FAVORITES_KEY = '2amradio.favorites';
-// The chosen language and the autoplay setting are the same kind of preference:
-// one small JSON object in this browser, never on a server.
+// The chosen language is one small JSON object in this browser, never on a
+// server.
 const LANGUAGE_KEY = '2amradio.lang';
-// Opt-in only: nothing plays until the listener ticks Autoplay, and unticking
-// it means no autoplay on any later visit.
-const AUTOPLAY_KEY = '2amradio.autoplay';
 // A station you marked as failing stays red for this long, then turns amber and
 // suggests a retry. It is never forgotten on its own.
 const FAILING_FRESH_MS = 48 * 60 * 60 * 1000;
@@ -70,9 +67,6 @@ const el = {
   langName: document.getElementById('lang-name'),
   langList: document.getElementById('lang-list'),
   credit: document.getElementById('credit'),
-  autoplay: document.getElementById('autoplay'),
-  autoplayCta: document.getElementById('autoplay-cta'),
-  autoplayStart: document.getElementById('autoplay-start'),
   pager: document.getElementById('pager'),
   pagePrev: document.getElementById('page-prev'),
   pageNext: document.getElementById('page-next'),
@@ -96,9 +90,6 @@ let showHidden = false;
 let favoritesOnly = false;
 let noticeText = '';
 let noticeUntil = 0;
-let autoplayEnabled = loadAutoplay(); // off until the listener ticks the box
-let autoplayBlocked = false; // this page load needs a click before sound is allowed
-let lastAutoId = null; // do not repeat the same random pick twice in a row
 
 // One formatter per timezone; there are only a couple of hundred of them.
 const formatters = new Map();
@@ -521,7 +512,7 @@ function renderStations() {
     if (flag) {
       item.classList.add('is-flagged');
       const box = document.createElement('p');
-      box.className = flag.aged ? 'flag is-aged' : 'flag';
+      box.className = flag.aged ? 'failing-mark is-aged' : 'failing-mark';
       box.textContent = flag.text;
       if (flag.aged) {
         const dismiss = document.createElement('button');
@@ -594,57 +585,6 @@ function renderStations() {
   }
 }
 
-// loadAutoplay reads the opt-in flag; anything unreadable means "off".
-function loadAutoplay() {
-  try {
-    const raw = localStorage.getItem(AUTOPLAY_KEY);
-    const data = raw ? JSON.parse(raw) : null;
-    return Boolean(data && data.enabled);
-  } catch (err) {
-    return false;
-  }
-}
-
-function saveAutoplay() {
-  try {
-    localStorage.setItem(
-      AUTOPLAY_KEY,
-      JSON.stringify({ enabled: autoplayEnabled, at: Date.now() }),
-    );
-  } catch (err) {
-    // Private mode or a full quota: the setting simply does not persist.
-  }
-}
-
-// pickRandomStation chooses from the live stations in the current view (an
-// offline favorite cannot be played), skipping ones the listener marked as
-// failing unless that is all there is, and avoiding an immediate repeat.
-function pickRandomStation() {
-  const live = visible.filter((entry) => entry.live !== false);
-  const fresh = live.filter((entry) => !failing.has(entry.station.id));
-  const pool = fresh.length ? fresh : live;
-  const notLast = pool.filter((entry) => entry.station.id !== lastAutoId);
-  const choices = notLast.length ? notLast : pool;
-  if (!choices.length) return null;
-  return choices[Math.floor(Math.random() * choices.length)].station;
-}
-
-function setAutoplayBlocked(blocked) {
-  autoplayBlocked = blocked;
-  el.autoplayCta.hidden = !blocked;
-}
-
-// maybeAutoplay is the whole autoplay rule: only when the listener opted in,
-// and only while nothing is playing. Browsers refuse sound without a gesture,
-// so the attempt may end in the "press start" card instead of audio.
-function maybeAutoplay() {
-  if (!autoplayEnabled || current || autoplayBlocked || !visible.length) return;
-  const station = pickRandomStation();
-  if (!station) return;
-  lastAutoId = station.id;
-  play(station);
-}
-
 function play(station) {
   if (!station) return;
   currentId = station.id;
@@ -656,12 +596,6 @@ function play(station) {
   if (attempt && typeof attempt.then === 'function') {
     attempt.catch((err) => {
       if (err && err.name === 'AbortError') return; // superseded by a newer play()
-      if (err && err.name === 'NotAllowedError') {
-        // The browser wants a gesture first: offer the card with Start.
-        setStatus('');
-        setAutoplayBlocked(true);
-        return;
-      }
       setStatus(t('status_error'), 'error');
     });
   }
@@ -761,10 +695,6 @@ function tick() {
       current.minutes = minutes;
     }
   }
-
-  // Opted-in listeners get a random station on arrival and again whenever the
-  // list rolls over; with the box unticked this does nothing at all.
-  maybeAutoplay();
 
   renderPlayer();
   renderStations();
@@ -954,29 +884,6 @@ function applyLanguage() {
   updateLanguageControls();
 }
 
-// --- autoplay -------------------------------------------------------------
-
-el.autoplay.addEventListener('change', () => {
-  autoplayEnabled = el.autoplay.checked;
-  saveAutoplay();
-  setAutoplayBlocked(false);
-  if (!autoplayEnabled) return; // unticked: never autoplay, here or later
-  // Ticking the box is itself a gesture, so this pick starts straight away.
-  maybeAutoplay();
-});
-
-el.autoplayStart.addEventListener('click', () => {
-  if (current) {
-    play(current.station); // retry the station that was blocked
-    return;
-  }
-  const station = pickRandomStation();
-  if (station) {
-    lastAutoId = station.id;
-    play(station);
-  }
-});
-
 el.next.addEventListener('click', playNext);
 
 el.hiddenToggle.addEventListener('click', () => {
@@ -1010,18 +917,15 @@ el.nowFav.addEventListener('click', () => {
 });
 
 // clearEverything removes every key this page writes: the three station lists
-// and the two preferences (language and autoplay).
+// and the language preference.
 function clearEverything() {
   favorites = new Map();
   failing = new Map();
   hidden = new Set();
   showHidden = false;
   favoritesOnly = false;
-  autoplayEnabled = false;
-  el.autoplay.checked = false;
-  setAutoplayBlocked(false);
   try {
-    for (const key of [HIDDEN_KEY, FAILING_KEY, FAVORITES_KEY, LANGUAGE_KEY, AUTOPLAY_KEY]) {
+    for (const key of [HIDDEN_KEY, FAILING_KEY, FAVORITES_KEY, LANGUAGE_KEY]) {
       localStorage.removeItem(key);
     }
   } catch (err) {
@@ -1038,8 +942,7 @@ el.clearStorage.addEventListener('click', () => {
     favorites.size === 0 &&
     failing.size === 0 &&
     hidden.size === 0 &&
-    storedLanguage() === null &&
-    !autoplayEnabled;
+    storedLanguage() === null;
   if (nothingStored) return;
   if (!window.confirm(t('confirm_clear'))) return;
   clearEverything();
@@ -1047,7 +950,6 @@ el.clearStorage.addEventListener('click', () => {
 
 el.audio.addEventListener('playing', () => {
   setStatus(t('status_on_air'), 'ok');
-  setAutoplayBlocked(false); // sound is flowing, the start card can go
   // A stream that starts playing clears a local failing mark: the retry worked.
   if (current && failing.has(current.station.id)) {
     clearFailing(current.station.id);
@@ -1077,7 +979,6 @@ document.addEventListener('visibilitychange', () => {
 setLanguage(loadLanguage());
 buildLanguageList();
 applyLanguage();
-el.autoplay.checked = autoplayEnabled;
 
 loadCatalog();
 

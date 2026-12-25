@@ -144,19 +144,6 @@ Because the table is plain JSON, `go test ./...` checks that every language
 defines exactly the keys of `en`, that nothing is blank, that every key used by
 the page exists and that no unused key is left behind.
 
-## Autoplay (opt-in, off by default)
-
-Nothing plays until you tick **Autoplay** in the header. Once ticked, the page
-picks a random station from the list when you arrive and again when the list
-rolls over at 03:00; untick it and it never plays on its own again. The choice
-is remembered in this browser.
-
-Browsers refuse to make sound without a user gesture, so a fresh page load can
-be blocked even when autoplay is on: the page then shows a card — *"Your browser
-blocked the sound — press start to listen."* — and that button is the gesture
-that starts it. Ticking the box itself counts as a gesture, so the first pick
-plays immediately.
-
 ## Favorites, failing marks, hidden stations (stored in your browser)
 
 There is no server and no issue tracker involved: everything below lives in
@@ -171,8 +158,9 @@ button.
   live ones are playable as usual, and an off-air favorite is dimmed with a
   `Next 2 AM there in 5 h 12 min` countdown and no Play button, so the view is
   never empty just because nothing is between 2 and 3 AM at the moment.
-- **Failing** marks a station as failing right now. The row gets a red
-  `Failing — you marked this 2 h ago.` box and the button becomes **Retry**.
+- **Failing** marks a station as failing right now. The row turns soft red and
+  gets a red `Failing — you marked this 2 h ago.` box; the button becomes
+  **Retry**.
 - After 48 h the box turns amber: `Failed 2 days ago — you can retry when you
   like.` with a **Dismiss** link. The mark is never dropped automatically.
 - **Retry** (or **Play**) clears a failing mark as soon as the stream actually
@@ -180,12 +168,13 @@ button.
 - **Hide** removes a station from *your* list entirely, with a `Show N hidden`
   toggle.
 - Stations are never removed or reordered by the site because of a mark.
+- In the list, rows are colour-coded: favorites are gold, a station marked
+  failing is soft red, and the station playing right now is green.
 
-Your **language** and **autoplay** setting live the same way (`2amradio.lang`,
-`2amradio.autoplay`). The footer's **Clear saved data** button wipes *all five*
-keys — favorites, failing marks, hidden stations, language and autoplay — after
-asking first; the page then falls back to the browser's language and autoplay
-switches off.
+Your **language** lives the same way (`2amradio.lang`). The footer's **Clear
+saved data** button wipes *all four* keys — favorites, failing marks, hidden
+stations and language — after asking first; the page then falls back to the
+browser's language.
 
 What this means in practice: none of it syncs between devices or browsers, a
 private window starts empty, and "Clear site data" wipes it. When self-hosting,

@@ -52,25 +52,8 @@
             </button>
             <ul class="lang-list" id="lang-list" role="listbox" hidden></ul>
           </div>
-          <label
-            class="tool-check"
-            data-i18n-title="autoplay_hint"
-            title="Play a random station when you arrive, and again when the list updates."
-          >
-            <input type="checkbox" id="autoplay" />
-            <span data-i18n="autoplay">Autoplay</span>
-          </label>
         </div>
       </header>
-
-      <section class="autoplay-cta" id="autoplay-cta" hidden>
-        <p class="autoplay-text" data-i18n="autoplay_blocked">
-          Your browser blocked the sound — press start to listen.
-        </p>
-        <button class="autoplay-start" id="autoplay-start" type="button" data-i18n="autoplay_start">
-          Start listening
-        </button>
-      </section>
 
       <section class="player" id="player" hidden aria-live="polite">
         <div class="now">
@@ -80,7 +63,7 @@
             <button class="now-fav" id="now-fav" type="button" aria-pressed="false">☆</button>
           </h2>
           <p class="now-meta" id="now-meta"></p>
-          <p class="flag" id="now-flag" hidden></p>
+          <p class="failing-mark" id="now-flag" hidden></p>
         </div>
         <audio id="audio" controls preload="none"></audio>
         <p class="status" id="status"></p>
