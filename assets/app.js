@@ -20,7 +20,8 @@ const CATALOG_URL = 'data/catalog.json';
 // hour: 01:46 is too early, 03:00 is already over.
 const WINDOW_START_MINUTES = 2 * 60;
 const WINDOW_END_MINUTES = 3 * 60;
-const MAX_LISTED = 40;
+// Every station in the hour is listed, PAGE_SIZE at a time.
+const PAGE_SIZE = 40;
 const TICK_MS = 30_000;
 const MIN_REFRESH_MS = 60_000;
 const RETRY_MS = 60_000;
@@ -64,15 +65,26 @@ const el = {
   storageCounts: document.getElementById('storage-counts'),
   clearStorage: document.getElementById('clear-storage'),
   lang: document.getElementById('lang'),
+  langButton: document.getElementById('lang-button'),
+  langFlag: document.getElementById('lang-flag'),
+  langName: document.getElementById('lang-name'),
+  langList: document.getElementById('lang-list'),
   credit: document.getElementById('credit'),
   autoplay: document.getElementById('autoplay'),
   autoplayCta: document.getElementById('autoplay-cta'),
   autoplayStart: document.getElementById('autoplay-start'),
+  pager: document.getElementById('pager'),
+  pagePrev: document.getElementById('page-prev'),
+  pageNext: document.getElementById('page-next'),
+  pageStatus: document.getElementById('page-status'),
+  listHead: document.querySelector('.list-head'),
 };
 
 let catalog = null;
 let onAir = []; // every station in its 02:00–03:00 hour
-let visible = []; // onAir minus the stations hidden/filtered in this browser
+let visible = []; // what the current view shows: onAir, or every favorite
+let pageRows = []; // the PAGE_SIZE slice of visible that is on screen
+let page = 1;
 let currentId = null;
 let current = null; // { station, minutes }
 let refreshTimer = null;
@@ -358,10 +370,10 @@ function computeOnAir(now) {
     const minutes = localMinutes(station, now);
     if (minutes === null) continue; // station without a usable timezone
     if (!inWindow(minutes)) continue; // only the 02:00–03:00 local hour
-    candidates.push({ station, minutes });
+    candidates.push({ station, minutes, live: true });
   }
   candidates.sort((a, b) => {
-    // Favorites first, so a low-click favorite is never cut by MAX_LISTED.
+    // Favorites first, so a low-click favorite is never lost in the list.
     const favA = favorites.has(a.station.id) ? 1 : 0;
     const favB = favorites.has(b.station.id) ? 1 : 0;
     if (favA !== favB) return favB - favA;
@@ -370,7 +382,35 @@ function computeOnAir(now) {
     if (a.minutes !== b.minutes) return a.minutes - b.minutes;
     return a.station.name.localeCompare(b.station.name);
   });
-  return candidates.slice(0, MAX_LISTED);
+  return candidates;
+}
+
+// favoritesList is what the ★ only view shows: every favorite the catalog still
+// knows, live ones first and then the ones closest to their next 2 AM, so the
+// view is never empty just because nothing is on air right now. `wait` is the
+// number of minutes until that station's local clock reaches 02:00 again.
+function favoritesList(now) {
+  const entries = [];
+  for (const station of catalog.stations) {
+    if (!favorites.has(station.id)) continue;
+    const minutes = localMinutes(station, now);
+    if (minutes === null) continue; // unknown zone: it can never be listed
+    const live = inWindow(minutes);
+    entries.push({
+      station,
+      minutes,
+      live,
+      wait: live ? 0 : minutesUntilNext(minutes, WINDOW_START_MINUTES),
+    });
+  }
+  entries.sort((a, b) => {
+    if (a.live !== b.live) return a.live ? -1 : 1;
+    if (!a.live && a.wait !== b.wait) return a.wait - b.wait;
+    const clicks = (b.station.clicks || 0) - (a.station.clicks || 0);
+    if (clicks !== 0) return clicks;
+    return a.station.name.localeCompare(b.station.name);
+  });
+  return entries;
 }
 
 function setStatus(message, tone) {
@@ -402,10 +442,30 @@ function renderPlayer() {
   }
 }
 
+// formatDuration renders a number of minutes as "5 h 12 min" / "12 min" in the
+// active language, for the "next 2 AM" hint on a favorite that is off air.
+function formatDuration(minutes) {
+  const total = Math.max(0, Math.round(minutes));
+  const hours = Math.floor(total / 60);
+  const mins = total % 60;
+  if (hours === 0) return t('duration_m', { m: mins });
+  if (mins === 0) return t('duration_h', { h: hours });
+  return t('duration_hm', { h: hours, m: mins });
+}
+
+// renderPager drives the Previous / Page N of M / Next row under the list.
+function renderPager() {
+  const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  el.pager.hidden = pages <= 1;
+  el.pageStatus.textContent = t('page_of', { page, pages });
+  el.pagePrev.disabled = page <= 1;
+  el.pageNext.disabled = page >= pages;
+}
+
 function renderStations() {
   el.list.replaceChildren();
 
-  el.count.textContent = visible.length ? t('at_two_am', { n: visible.length }) : '';
+  el.count.textContent = visible.length ? t('radios_found', { n: visible.length }) : '';
   el.hiddenToggle.hidden = hidden.size === 0;
   el.hiddenToggle.textContent = showHidden
     ? t('hide_hidden', { n: hidden.size })
@@ -423,8 +483,9 @@ function renderStations() {
     el.empty.textContent = t('empty_list');
   }
   el.empty.hidden = visible.length > 0;
+  renderPager();
 
-  for (const entry of visible) {
+  for (const entry of pageRows) {
     const item = document.createElement('li');
     item.className = 'station';
     const isCurrent = entry.station.id === currentId;
@@ -454,8 +515,9 @@ function renderStations() {
     meta.textContent = stationMeta(entry.station);
     body.append(name, meta);
 
+    const live = entry.live !== false;
     // A station you marked as failing is flagged, never removed or reordered.
-    const flag = failingFlag(entry.station.id);
+    const flag = live ? failingFlag(entry.station.id) : null;
     if (flag) {
       item.classList.add('is-flagged');
       const box = document.createElement('p');
@@ -472,6 +534,15 @@ function renderStations() {
       }
       body.append(box);
     }
+    if (!live) {
+      // A favorite that is not at 2 AM yet: say when it will be back instead of
+      // offering a Play button that could not work.
+      item.classList.add('is-offline');
+      const later = document.createElement('p');
+      later.className = 'station-later';
+      later.textContent = t('live_in', { time: formatDuration(entry.wait) });
+      body.append(later);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'station-actions';
@@ -485,28 +556,30 @@ function renderStations() {
     favButton.addEventListener('click', () => toggleFavorite(entry.station.id));
     actions.append(favButton);
 
-    const playButton = document.createElement('button');
-    playButton.type = 'button';
-    playButton.className = 'station-play';
-    playButton.textContent = isCurrent ? t('btn_playing') : t('btn_play');
-    playButton.addEventListener('click', () => play(entry.station));
-    actions.append(playButton);
+    if (live) {
+      const playButton = document.createElement('button');
+      playButton.type = 'button';
+      playButton.className = 'station-play';
+      playButton.textContent = isCurrent ? t('btn_playing') : t('btn_play');
+      playButton.addEventListener('click', () => play(entry.station));
+      actions.append(playButton);
 
-    // "Failing" marks the station in this browser; once marked the button turns
-    // into "Retry", which clears the mark when the stream actually starts.
-    const markButton = document.createElement('button');
-    markButton.type = 'button';
-    markButton.className = 'station-failing';
-    if (flag) {
-      markButton.textContent = t('btn_retry');
-      markButton.title = t('title_failing_retry');
-      markButton.addEventListener('click', () => play(entry.station));
-    } else {
-      markButton.textContent = t('btn_failing');
-      markButton.title = t('title_failing_mark');
-      markButton.addEventListener('click', () => markFailing(entry.station.id));
+      // "Failing" marks the station in this browser; once marked the button turns
+      // into "Retry", which clears the mark when the stream actually starts.
+      const markButton = document.createElement('button');
+      markButton.type = 'button';
+      markButton.className = 'station-failing';
+      if (flag) {
+        markButton.textContent = t('btn_retry');
+        markButton.title = t('title_failing_retry');
+        markButton.addEventListener('click', () => play(entry.station));
+      } else {
+        markButton.textContent = t('btn_failing');
+        markButton.title = t('title_failing_mark');
+        markButton.addEventListener('click', () => markFailing(entry.station.id));
+      }
+      actions.append(markButton);
     }
-    actions.append(markButton);
 
     const hideButton = document.createElement('button');
     hideButton.type = 'button';
@@ -543,12 +616,13 @@ function saveAutoplay() {
   }
 }
 
-// pickRandomStation chooses from what is on screen right now, skipping stations
-// the listener marked as failing (unless that is all there is) and avoiding an
-// immediate repeat of the previous pick.
+// pickRandomStation chooses from the live stations in the current view (an
+// offline favorite cannot be played), skipping ones the listener marked as
+// failing unless that is all there is, and avoiding an immediate repeat.
 function pickRandomStation() {
-  const fresh = visible.filter((entry) => !failing.has(entry.station.id));
-  const pool = fresh.length ? fresh : visible;
+  const live = visible.filter((entry) => entry.live !== false);
+  const fresh = live.filter((entry) => !failing.has(entry.station.id));
+  const pool = fresh.length ? fresh : live;
   const notLast = pool.filter((entry) => entry.station.id !== lastAutoId);
   const choices = notLast.length ? notLast : pool;
   if (!choices.length) return null;
@@ -594,9 +668,10 @@ function play(station) {
 }
 
 function playNext() {
-  if (!visible.length) return;
-  const index = visible.findIndex((entry) => entry.station.id === currentId);
-  const nextEntry = visible[(index + 1) % visible.length];
+  const live = visible.filter((entry) => entry.live !== false);
+  if (!live.length) return;
+  const index = live.findIndex((entry) => entry.station.id === currentId);
+  const nextEntry = live[(index + 1) % live.length];
   play(nextEntry.station);
 }
 
@@ -667,9 +742,15 @@ function tick() {
 
   let list = onAir;
   if (favoritesOnly && favorites.size === 0) favoritesOnly = false;
-  if (favoritesOnly) list = list.filter((entry) => favorites.has(entry.station.id));
+  if (favoritesOnly) list = favoritesList(now);
   if (!showHidden && hidden.size > 0) list = list.filter((entry) => !hidden.has(entry.station.id));
   visible = list;
+
+  // Clamp the page instead of resetting it: the list shifts under the reader
+  // every 30 s, and jumping back to page 1 would be maddening.
+  const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  if (page > pages) page = pages;
+  pageRows = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   if (current) {
     const minutes = localMinutes(current.station, now);
@@ -724,17 +805,22 @@ async function loadCatalog() {
 
 // --- language -------------------------------------------------------------
 
-// loadLanguage prefers an explicit choice stored in this browser and otherwise
-// asks the browser's own preference list.
-function loadLanguage() {
+// storedLanguage reads the explicit choice, or null when none was stored.
+function storedLanguage() {
   try {
     const raw = localStorage.getItem(LANGUAGE_KEY);
     const data = raw ? JSON.parse(raw) : null;
     if (data && isSupported(data.code)) return data.code;
   } catch (err) {
-    // Unreadable or blocked storage: fall through to the browser language.
+    // Unreadable or blocked storage: treat it as "no choice stored".
   }
-  return detectLanguage(navigator.languages ?? [navigator.language]);
+  return null;
+}
+
+// loadLanguage prefers an explicit choice stored in this browser and otherwise
+// asks the browser's own preference list.
+function loadLanguage() {
+  return storedLanguage() ?? detectLanguage(navigator.languages ?? [navigator.language]);
 }
 
 function saveLanguage(code) {
@@ -745,16 +831,107 @@ function saveLanguage(code) {
   }
 }
 
-function buildLanguageSelect() {
-  el.lang.replaceChildren();
-  for (const entry of LANGUAGES) {
-    const option = document.createElement('option');
-    option.value = entry.code;
-    option.textContent = `${entry.flag} ${entry.name}`;
-    el.lang.append(option);
-  }
-  el.lang.value = language();
+// flagPath points at the tiny SVG for a language; the files live next to the
+// script so the page needs nothing from a CDN.
+function flagPath(code) {
+  return `assets/flags/${code}.svg`;
 }
+
+// buildLanguageList fills the listbox once. A native <select> cannot show a
+// flag per option, so this is a small ARIA listbox instead.
+function buildLanguageList() {
+  el.langList.replaceChildren();
+  for (const entry of LANGUAGES) {
+    const item = document.createElement('li');
+    item.className = 'lang-option';
+    item.id = `lang-option-${entry.code}`;
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', 'false');
+    item.tabIndex = -1;
+    item.dataset.code = entry.code;
+
+    const flag = document.createElement('img');
+    flag.className = 'flag';
+    flag.src = flagPath(entry.code);
+    flag.alt = '';
+    flag.width = 20;
+    flag.height = 14;
+
+    const label = document.createElement('span');
+    label.textContent = entry.name;
+
+    item.append(flag, label);
+    item.addEventListener('click', () => chooseLanguage(entry.code));
+    el.langList.append(item);
+  }
+}
+
+// updateLanguageControls mirrors the active language into the button and the
+// option list.
+function updateLanguageControls() {
+  const active = language();
+  const entry = LANGUAGES.find((item) => item.code === active) || LANGUAGES[0];
+  el.langFlag.src = flagPath(entry.code);
+  el.langName.textContent = entry.name;
+  for (const option of el.langList.querySelectorAll('[role="option"]')) {
+    option.setAttribute('aria-selected', option.dataset.code === active ? 'true' : 'false');
+  }
+}
+
+function setLanguageMenu(open) {
+  el.langList.hidden = !open;
+  el.langButton.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (!open) return;
+  const selected = el.langList.querySelector('[aria-selected="true"]') || el.langList.firstElementChild;
+  if (selected) selected.focus();
+}
+
+function chooseLanguage(code) {
+  setLanguage(code);
+  saveLanguage(language());
+  setLanguageMenu(false);
+  updateLanguageControls();
+  applyLanguage();
+  tick();
+  el.langButton.focus();
+}
+
+el.langButton.addEventListener('click', () => {
+  setLanguageMenu(el.langList.hidden);
+});
+
+el.langButton.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    setLanguageMenu(true);
+  }
+});
+
+el.langList.addEventListener('keydown', (event) => {
+  const options = [...el.langList.querySelectorAll('[role="option"]')];
+  const index = options.indexOf(document.activeElement);
+  const move = (next) => {
+    event.preventDefault();
+    options[(next + options.length) % options.length].focus();
+  };
+  if (event.key === 'ArrowDown') move(index + 1);
+  else if (event.key === 'ArrowUp') move(index - 1);
+  else if (event.key === 'Home') move(0);
+  else if (event.key === 'End') move(options.length - 1);
+  else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    if (index >= 0) chooseLanguage(options[index].dataset.code);
+  } else if (event.key === 'Escape' || event.key === 'Tab') {
+    setLanguageMenu(false);
+    el.langButton.focus();
+  }
+});
+
+document.addEventListener('click', (event) => {
+  if (el.langList.hidden) return;
+  if (el.lang.contains(event.target)) return;
+  setLanguageMenu(false);
+});
 
 // renderCredit wraps the translated sentence around the existing Radio Browser
 // link, which stays in index.html: no URL literal ends up in this script.
@@ -774,15 +951,8 @@ function renderCredit() {
 function applyLanguage() {
   translateDocument();
   renderCredit();
-  if (el.lang.value !== language()) el.lang.value = language();
+  updateLanguageControls();
 }
-
-el.lang.addEventListener('change', () => {
-  setLanguage(el.lang.value);
-  saveLanguage(language());
-  applyLanguage();
-  tick();
-});
 
 // --- autoplay -------------------------------------------------------------
 
@@ -816,26 +986,63 @@ el.hiddenToggle.addEventListener('click', () => {
 
 el.favToggle.addEventListener('click', () => {
   favoritesOnly = !favoritesOnly;
+  page = 1; // a different list deserves its first page
   tick();
+});
+
+el.pagePrev.addEventListener('click', () => {
+  if (page <= 1) return;
+  page -= 1;
+  tick();
+  if (el.listHead) el.listHead.scrollIntoView({ block: 'start', behavior: 'smooth' });
+});
+
+el.pageNext.addEventListener('click', () => {
+  const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  if (page >= pages) return;
+  page += 1;
+  tick();
+  if (el.listHead) el.listHead.scrollIntoView({ block: 'start', behavior: 'smooth' });
 });
 
 el.nowFav.addEventListener('click', () => {
   if (current) toggleFavorite(current.station.id);
 });
 
-el.clearStorage.addEventListener('click', () => {
-  const total = favorites.size + failing.size + hidden.size;
-  if (total === 0) return;
-  if (!window.confirm(t('confirm_clear', { n: total }))) return;
+// clearEverything removes every key this page writes: the three station lists
+// and the two preferences (language and autoplay).
+function clearEverything() {
   favorites = new Map();
   failing = new Map();
   hidden = new Set();
-  saveFavorites();
-  saveFailing();
-  saveHidden();
   showHidden = false;
   favoritesOnly = false;
+  autoplayEnabled = false;
+  el.autoplay.checked = false;
+  setAutoplayBlocked(false);
+  try {
+    for (const key of [HIDDEN_KEY, FAILING_KEY, FAVORITES_KEY, LANGUAGE_KEY, AUTOPLAY_KEY]) {
+      localStorage.removeItem(key);
+    }
+  } catch (err) {
+    // Blocked storage: the in-memory state above is still cleared for this page.
+  }
+  setLanguage(detectLanguage(navigator.languages ?? [navigator.language]));
+  applyLanguage();
+  page = 1;
   tick();
+}
+
+el.clearStorage.addEventListener('click', () => {
+  const nothingStored =
+    favorites.size === 0 &&
+    failing.size === 0 &&
+    hidden.size === 0 &&
+    storedLanguage() === null &&
+    !autoplayEnabled;
+  if (nothingStored) return;
+  if (!window.confirm(t('confirm_clear'))) return;
+  clearEverything();
 });
 
 el.audio.addEventListener('playing', () => {
@@ -868,7 +1075,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 setLanguage(loadLanguage());
-buildLanguageSelect();
+buildLanguageList();
 applyLanguage();
 el.autoplay.checked = autoplayEnabled;
 

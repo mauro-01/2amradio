@@ -12,6 +12,7 @@ cmd/indexer              CLI that builds data/catalog.json
 cmd/preview              tiny static server for local development
 internal/                API client, filtering, timezone resolution, output
 index.html + assets/     the site: page, styles, app.js, i18n.js, badge logo, favicon
+assets/flags/            nine tiny SVG flag icons for the language picker
 data/catalog.json        generated catalog (do not edit by hand)
 data/location_overrides.json  learned/manual station timezones
 docs/architecture.md     design, catalog schema, filter rules, CLI reference
@@ -101,10 +102,11 @@ Guaranteed by `internal/site/site_test.go`, which fails `go test ./...` if any o
 these break:
 
 - no CDN, fonts, analytics, cookies or third-party scripts — the page is one
-  HTML file, one CSS file, one JS module;
+  HTML file, one CSS file, two JS modules and a handful of local icons;
 - the only network calls at runtime are `data/catalog.json` (relative) and the
-  audio stream itself; the frontend never mentions `github.com`, `github.io` or
-  any other external URL (the sole absolute link is the Radio Browser credit);
+  audio stream itself; the frontend never mentions `github.io` or any other
+  external address — the only absolute links are the Radio Browser credit and
+  the link to the project's own source on GitHub;
 - a committed `data/catalog.json` with stations, so a fresh clone works before
   you ever run the indexer;
 - `data/location_overrides.json` ships with the repo, so what we learned about
@@ -119,12 +121,21 @@ to reaches 03:00 there, playback stops and the page starts fresh with the new
 2 AM list (saved data is untouched). Stations that pass 03:00 while you are
 listening to something else simply drop off the list.
 
+The list is not capped: the header says how many radios were found and the rows
+are paged, 40 at a time, with `Previous` / `Page N of M` / `Next` underneath.
+The page you are on survives the 30 s refresh (it is clamped, never reset) and
+only goes back to page 1 when you change the view.
+
 ## Languages
 
 Nine of them — English, Español, Português, Français, Deutsch, Italiano, 한국어,
-日本語, Русский — picked from the flag menu in the header. The page starts in the
-browser's own language (`navigator.languages`, matched on the primary subtag,
-English if nothing fits) and remembers an explicit choice in this browser.
+日本語, Русский — picked from the flag menu in the header. Each flag is a small
+SVG in `assets/flags/` (a few hundred bytes each), so the picker looks the same
+everywhere instead of depending on the platform's emoji set; the menu is a small
+ARIA listbox because a native `<select>` cannot show an image per option. The
+page starts in the browser's own language (`navigator.languages`, matched on the
+primary subtag, English if nothing fits) and remembers an explicit choice in
+this browser.
 
 All the text lives in `assets/i18n.js` as one strict-JSON table plus a tiny
 `t()` helper; station names, countries and tags come from the API and stay as
@@ -155,8 +166,11 @@ data stored?"* block says the same in the page, and offers a "Clear saved data"
 button.
 
 - **★ favorite** marks a station as "I liked this" — `☆`/`★` on each row and in
-  the player. Favorites are listed first and can be filtered with `★ only`;
-  the star reappears whenever the station comes back into its 2 AM hour.
+  the player. Favorites are listed first and can be filtered with `★ only`.
+  That view lists **every** favorite, not just the ones on air right now: the
+  live ones are playable as usual, and an off-air favorite is dimmed with a
+  `Next 2 AM there in 5 h 12 min` countdown and no Play button, so the view is
+  never empty just because nothing is between 2 and 3 AM at the moment.
 - **Failing** marks a station as failing right now. The row gets a red
   `Failing — you marked this 2 h ago.` box and the button becomes **Retry**.
 - After 48 h the box turns amber: `Failed 2 days ago — you can retry when you
@@ -168,13 +182,16 @@ button.
 - Stations are never removed or reordered by the site because of a mark.
 
 Your **language** and **autoplay** setting live the same way (`2amradio.lang`,
-`2amradio.autoplay`); the footer's *Clear saved data* button clears the three
-station lists above and leaves those two preferences alone.
+`2amradio.autoplay`). The footer's **Clear saved data** button wipes *all five*
+keys — favorites, failing marks, hidden stations, language and autoplay — after
+asking first; the page then falls back to the browser's language and autoplay
+switches off.
 
 What this means in practice: none of it syncs between devices or browsers, a
 private window starts empty, and "Clear site data" wipes it. When self-hosting,
 keep one origin: `http://localhost:8080` and `http://127.0.0.1:8080` (or another
-`-addr` port) are different origins and do not share saved data.
+`-addr` port) are different origins and do not share saved data. The last line
+of the footer links the source repository on GitHub.
 
 ## How a station gets its timezone
 

@@ -16,8 +16,9 @@ internal/catalog              filtering, normalization, timezone/geo resolution,
 internal/geocode              optional Nominatim lookup for unknown stations
 internal/site                 guard tests for the self-hosting promise
 index.html                     the page (no build step)
-assets/app.js, styles.css      catalog loading, 2–3 AM selection, local flags, autoplay, <audio>
+assets/app.js, styles.css      catalog loading, 2–3 AM selection, paging, autoplay, <audio>
 assets/i18n.js                 nine-language table (strict JSON) + t()/translateDocument()
+assets/flags/*.svg             nine hand-written 20×14 flag icons for the language picker
 assets/logo.png, favicon.png   the badge (192 px, transparent) and the 64 px favicon
 data/catalog.json              generated, published artifact (not hand-edited)
 data/location_overrides.json   persisted timezone facts (hand-edited + learned)
@@ -240,12 +241,16 @@ Rules:
   is deleted on a timer, so a mark can never silently disagree with the truth.
   **Retry** plays the station: `playing` clears the mark, `error` refreshes `at`.
 - **Favorites** are a marker, not a separate list: the star reappears whenever
-  the station is back in its 2 AM hour. Favorites sort first so a low-click
-  favorite is never cut by `MAX_LISTED`.
+  the station is back in its 2 AM hour. Favorites sort first in the normal view,
+  and the `★ only` view lists every favorite — live ones playable, off-air ones
+  dimmed with `Next 2 AM there in …` and no Play button, sorted live first and
+  then by how soon they come back.
 - Stations are never removed or reordered by the site because of a mark; the
   catalog knows nothing about them.
-- **Language and autoplay** are preferences, not marks: `Clear saved data`
-  leaves them alone, and each has its own control in the header.
+- **Language and autoplay** are preferences, not marks, and each has its own
+  control in the header. `Clear saved data` removes **all five** keys after a
+  confirmation that says so; the page then falls back to `navigator.languages`
+  and autoplay goes back to off.
 - The footer explains all of this *in the page* ("Where is my data stored?",
   live counts, `Clear saved data`), because the data is per browser and per
   origin: clearing site data, another browser/device, a private window or a
@@ -261,15 +266,19 @@ static host never sees it.
 
 Enforced by `internal/site/site_test.go`:
 
-- the frontend references only relative paths; the sole absolute link is the
-  Radio Browser credit;
+- the frontend references only relative paths; the only absolute links are the
+  Radio Browser credit and the project's own source on GitHub (an explicit two
+  entry allowlist in the test);
 - `assets/app.js` and `assets/i18n.js` contain no `http://` / `https://` /
   `github.com` literal at all, so the page cannot depend on the upstream
-  deployment;
+  deployment and the repository link stays a static anchor in the HTML;
 - `assets/app.js` performs exactly one `fetch()`, for `data/catalog.json`;
 - `assets/styles.css` has no `@import` or remote `url(...)`;
 - `assets/logo.png` and `assets/favicon.png` are local PNGs under 200 KB and the
   header references them relatively;
+- every language in `LANGUAGES` has a local `assets/flags/<code>.svg` under 4 KB
+  that references no remote resource, and no emoji flag is left in the picker
+  data;
 - `assets/i18n.js` keeps its table as strict JSON, so the tests can require every
   language to define exactly the keys of `en`, with no blank value, no key used
   by the page missing and no unused key left behind;
@@ -287,7 +296,10 @@ HTML/CSS/JS, no build step, no dependencies:
 - the header is the badge (`assets/logo.png`, 192 px, transparent, `alt`
   carrying the name) with the tagline beside it, and the language picker plus
   the autoplay checkbox in a tools cluster that wraps under the tagline on
-  narrow screens;
+  narrow screens. The picker is a small ARIA listbox (`role="listbox"`,
+  `aria-expanded`, arrow/Home/End/Enter/Escape handling, click-outside close)
+  because a native `<select>` cannot show an icon per option; each option is a
+  20×14 SVG from `assets/flags/`;
 - every string comes from `assets/i18n.js`: `data-i18n` attributes on static
   markup, `t(key, params)` for everything the script writes, `Intl.PluralRules`
   for the few plural forms (Russian needs `one`/`few`/`many`/`other`), and the
@@ -308,8 +320,13 @@ HTML/CSS/JS, no build step, no dependencies:
   `utc_offset_minutes` when the browser does not know the zone;
 - keeps only the stations whose local time is inside the 02:00–03:00 hour
   (`02:00` included, `03:00` excluded — 01:46 is too early, 03:00 is over),
-  favorites first, then `clicks`, then local time, listing up to 40 of them;
-  nothing is shown when no station is in that hour;
+  favorites first, then `clicks`, then local time; **nothing is capped**: the
+  header says `N radios found` and the rows are paged (`PAGE_SIZE = 40`) with
+  `Previous` / `Page N of M` / `Next`, the current page clamped rather than
+  reset on each tick and reset to 1 only when the view changes. With `★ only`
+  the list is every resolvable favorite instead, off-air ones included as
+  described in *Local state*; **Another station** and autoplay only ever pick
+  live entries; nothing is shown when there is nothing to list;
 - plays the selected `stream_url` in a single `<audio>` element, with
   "Connecting… / On air. / That stream could not be played" states, a
   "Another station" button and a re-render every 30 s so the list follows the
@@ -319,8 +336,9 @@ HTML/CSS/JS, no build step, no dependencies:
   station the session rolls over (audio stops, player closes, fresh list) — see
   *Rollover at 03:00*;
 - lets a listener star a station as a **favorite**, mark it **Failing**, retry
-  it, **Hide** it, filter to `★ only`, and clear everything from the footer's
-  "Where is my data stored?" block — all `localStorage`, see *Local state*;
+  it, **Hide** it, filter to `★ only`, and clear *everything* (all five keys)
+  from the footer's "Where is my data stored?" block — all `localStorage`, see
+  *Local state*; the footer ends with a link to the source on GitHub;
 - refreshes the catalog when `expires_at` passes (and on tab focus if stale),
   never on a fixed assumption about the cron minute;
 - skips stations that carry neither `timezone` nor `utc_offset_minutes` and

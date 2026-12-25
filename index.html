@@ -28,12 +28,30 @@
           Radio from places where the local time is between 2:00 and 3:00&nbsp;AM.
         </p>
         <div class="header-tools">
-          <select
-            class="lang-select"
-            id="lang"
-            data-i18n-aria-label="language_label"
-            aria-label="Language"
-          ></select>
+          <div class="lang" id="lang">
+            <button
+              class="lang-button"
+              id="lang-button"
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-controls="lang-list"
+              data-i18n-aria-label="language_label"
+              aria-label="Language"
+            >
+              <img
+                class="flag"
+                id="lang-flag"
+                src="assets/flags/en.svg"
+                alt=""
+                width="20"
+                height="14"
+              />
+              <span id="lang-name">English</span>
+              <span class="lang-caret" aria-hidden="true">▾</span>
+            </button>
+            <ul class="lang-list" id="lang-list" role="listbox" hidden></ul>
+          </div>
           <label
             class="tool-check"
             data-i18n-title="autoplay_hint"
@@ -83,6 +101,15 @@
         </div>
         <p class="notice" id="notice" role="status" hidden></p>
         <ul class="stations" id="stations"></ul>
+        <nav class="pager" id="pager" data-i18n-aria-label="pager_label" aria-label="List pages" hidden>
+          <button class="pager-button" id="page-prev" type="button" data-i18n="page_prev">
+            Previous
+          </button>
+          <span class="pager-status" id="page-status"></span>
+          <button class="pager-button" id="page-next" type="button" data-i18n="page_next">
+            Next
+          </button>
+        </nav>
         <p class="empty" id="empty" data-i18n="empty_list" hidden>
           It is not between 2:00 and 3:00&nbsp;AM anywhere in the catalog right now.
           Try again in a little while.
@@ -109,6 +136,14 @@
             Clear saved data
           </button>
         </details>
+
+        <p class="meta">
+          <a
+            data-i18n="footer_repo"
+            href="https://github.com/mauro-01/2amradio"
+            rel="noopener noreferrer"
+          >Source code on GitHub</a>
+        </p>
       </footer>
     </main>
 

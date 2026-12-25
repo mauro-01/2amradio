@@ -16,10 +16,12 @@ import (
 // repoRoot is the repository root, relative to this package.
 const repoRoot = "../.."
 
-// allowlistedHosts are the only absolute URLs the static site may reference.
-// Radio Browser is a credit link; everything else must be relative.
+// allowlistedHosts are the only absolute URLs the static site may reference:
+// the Radio Browser credit and the project's own source repository. Everything
+// else must stay relative so the page can be copied to any static host.
 var allowlistedHosts = []string{
 	"https://www.radio-browser.info/",
+	"https://github.com/mauro-01/2amradio",
 }
 
 func readFile(t *testing.T, name string) string {
@@ -50,7 +52,10 @@ func TestIndexHTMLHasNoAbsoluteDependencies(t *testing.T) {
 			t.Errorf("index.html references %q; the site must stay self-hostable", value)
 		}
 	}
-	for _, forbidden := range []string{"github.com", "github.io", "cdn.", "googleapis"} {
+	// github.com is allowed only as the source-code link checked above
+	// (allowlistedHosts); a github.io address would tie the page to a
+	// deployment, and the rest are CDNs.
+	for _, forbidden := range []string{"github.io", "cdn.", "googleapis"} {
 		if strings.Contains(strings.ToLower(html), forbidden) {
 			t.Errorf("index.html mentions %q: the deployed site must not be referenced from the page", forbidden)
 		}
@@ -202,6 +207,37 @@ func TestEveryMessageKeyIsUsedAndEveryUsedKeyExists(t *testing.T) {
 		if strings.Contains(js, forbidden) {
 			t.Errorf("assets/i18n.js contains %q: translations must not reference external URLs", forbidden)
 		}
+	}
+}
+
+// TestEveryLanguageHasAFlagSVG pins the picker icons: one tiny, local SVG per
+// language, with no emoji flags left in the language list.
+func TestEveryLanguageHasAFlagSVG(t *testing.T) {
+	js := readFile(t, "assets/i18n.js")
+	codes := regexp.MustCompile(`code: '([a-z]{2})'`).FindAllStringSubmatch(js, -1)
+	if len(codes) == 0 {
+		t.Fatal("no languages found in assets/i18n.js")
+	}
+	for _, match := range codes {
+		name := filepath.Join("assets", "flags", match[1]+".svg")
+		data, err := os.ReadFile(filepath.Join(repoRoot, name))
+		if err != nil {
+			t.Errorf("%s is missing for language %q", name, match[1])
+			continue
+		}
+		svg := strings.TrimSpace(string(data))
+		if !strings.HasPrefix(svg, "<svg") {
+			t.Errorf("%s is not an SVG file", name)
+		}
+		if len(data) > 4<<10 {
+			t.Errorf("%s is %d bytes; keep flag icons under 4 KB", name, len(data))
+		}
+		if strings.Contains(svg, `href="http`) || strings.Contains(svg, "url(http") {
+			t.Errorf("%s points at a remote resource", name)
+		}
+	}
+	if strings.Contains(js, "🇬🇧") {
+		t.Error("assets/i18n.js still carries an emoji flag; the picker uses assets/flags/*.svg")
 	}
 }
 
