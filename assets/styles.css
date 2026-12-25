@@ -585,14 +585,14 @@ audio {
   padding: 1rem 0.25rem;
 }
 
-/* footer */
+/* footer: the catalog chooser, then the about block below a thin rule */
 
 .footer {
   border-top: 1px solid var(--line);
-  padding-top: 0.75rem;
+  padding-top: 1rem;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 1.25rem;
 }
 
 .meta {
@@ -601,13 +601,15 @@ audio {
   font-size: 0.8rem;
 }
 
-/* limited / full catalog control under the footer's station count */
-
-.catalog-scope {
+.footer-section {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: 0.35rem;
+}
+
+.footer-about {
+  border-top: 1px solid #161a2b;
+  padding-top: 0.9rem;
 }
 
 .catalog-actions {

@@ -384,6 +384,9 @@ HTML/CSS/JS, no build step, no dependencies:
   states the rule both catalogs follow: daily renewal with stations that passed
   the health check, and the list shows the ones whose location is known (the
   full file still carries the unresolved ones; `full.unresolved` says how many);
+  the footer is two blocks (`.footer-section`): the catalog chooser, then — below
+  a thin rule (`.footer-about`) — the Radio Browser credit, the storage details
+  and the source link;
 - `Load full catalog` needs no confirmation when that version is already in
   memory or in the cache, otherwise it asks (`full_load_confirm`) and streams
   `data/catalog-full.json` with a `<progress>` bar — counting decompressed bytes

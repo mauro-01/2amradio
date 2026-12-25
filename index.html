@@ -101,7 +101,7 @@
       </section>
 
       <footer class="footer">
-        <div class="catalog-scope">
+        <div class="footer-section">
           <p class="meta" id="catalog-intro" data-i18n="catalog_intro">
             Each catalog is renewed once a day with stations that passed the health check; the
             list shows the ones whose location is known. Your choice is remembered in this browser.
@@ -122,33 +122,36 @@
             <button class="catalog-button" id="catalog-cancel" type="button" hidden></button>
           </div>
         </div>
-        <p class="meta" id="credit">
-          <a
-            id="credit-link"
-            href="https://www.radio-browser.info/"
-            rel="noopener noreferrer"
-          >Radio Browser</a>
-        </p>
 
-        <details class="storage">
-          <summary data-i18n="storage_summary">Where is my data stored?</summary>
-          <p class="meta" data-i18n="storage_body">
-            Favorites (★), hidden stations, “Failing” marks, your language and the catalog
-            choice are kept only in this browser.
+        <div class="footer-section footer-about">
+          <p class="meta" id="credit">
+            <a
+              id="credit-link"
+              href="https://www.radio-browser.info/"
+              rel="noopener noreferrer"
+            >Radio Browser</a>
           </p>
-          <p class="meta" id="storage-counts"></p>
-          <button class="storage-clear" id="clear-storage" type="button" data-i18n="clear_saved">
-            Clear saved data
-          </button>
-        </details>
 
-        <p class="meta">
-          <a
-            data-i18n="footer_repo"
-            href="https://github.com/mauro-01/2amradio"
-            rel="noopener noreferrer"
-          >Source code on GitHub</a>
-        </p>
+          <details class="storage">
+            <summary data-i18n="storage_summary">Where is my data stored?</summary>
+            <p class="meta" data-i18n="storage_body">
+              Favorites (★), hidden stations, “Failing” marks, your language and the catalog
+              choice are kept only in this browser.
+            </p>
+            <p class="meta" id="storage-counts"></p>
+            <button class="storage-clear" id="clear-storage" type="button" data-i18n="clear_saved">
+              Clear saved data
+            </button>
+          </details>
+
+          <p class="meta">
+            <a
+              data-i18n="footer_repo"
+              href="https://github.com/mauro-01/2amradio"
+              rel="noopener noreferrer"
+            >Source code on GitHub</a>
+          </p>
+        </div>
       </footer>
     </main>
 
