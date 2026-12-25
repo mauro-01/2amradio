@@ -248,9 +248,14 @@ the app also schedules a timer for the exact next change:
 - The list header shows `updates in N min`; in the last 5 minutes a banner reads
   `Radio list is updating in 5 minutes`.
 - When the playing station's own clock leaves the window, `rollover()` stops the
-  audio, clears the player, resets the view state and the list starts fresh with
-  a 10 s notice (`… it is 3:00 AM there — starting a fresh list`). Saved data is
-  untouched and the page stays silent until the listener picks a station again.
+  audio, clears the player, resets the view state and the list starts fresh. A
+  persistent notice reads `Was playing: {name} — it is now 3:00 there.` with
+  **Add {name} to favorites** (which turns into `★ Saved to favorites` once
+  clicked) and a `×` close button; it stays until dismissed or until a new
+  station is played. When another station starts, the notice counts down
+  (`Closing in N s`) for `ROLLOVER_CLOSE_MS` (10 s) and closes on its own; the
+  `×` still closes it at once. Saved data is untouched and the page stays silent
+  until the listener picks a station again.
 - `scheduleBoundary()` fires `tick()` on the boundary; the 30 s tick and the
   `visibilitychange` handler are safety nets for throttled background tabs.
 
@@ -273,6 +278,12 @@ Rules:
 - **Failing** stores `at = Date.now()`; freshness is presentation only, nothing
   is deleted on a timer, so a mark can never silently disagree with the truth.
   **Retry** plays the station: `playing` clears the mark, `error` refreshes `at`.
+  `play()` gives the stream `PLAY_TIMEOUT_MS` (10 s) to produce audio, asking it
+  again every `PLAY_RETRY_MS` (2.5 s) after an error; reaching the deadline with
+  no sound marks the station as failing automatically, so the list row itself
+  shows the failure without the listener having to scroll to the player. The
+  player also carries a **Failing** toggle that marks or clears the current
+  station mid-stream.
 - **Favorites** are a marker, not a separate list: the star reappears whenever
   the station is back in its 2 AM hour. Favorites sort first in the normal view
   and are exempt from the low-confidence filter, so a saved station never
@@ -394,10 +405,12 @@ HTML/CSS/JS, no build step, no dependencies:
   (`PAGE_SIZE = 40`) with `Previous` / `Page N of M` / `Next`, the current page
   clamped rather than reset on each tick and reset to 1 only when the view
   changes. With `★ only` the list is every favorite instead, off-air ones
-  included as described in *Local state*; **Another station** only ever picks
-  live entries; when only estimated stations are on air and the switch is off,
-  the empty line says how many are waiting (`empty_estimated`); otherwise
-  nothing is shown when there is nothing to list;
+  included as described in *Local state*; **Next station** cycles through the
+  live entries and **Random station** picks one uniformly at random from every
+  live entry of the current view (not just the visible page, popularity playing
+  no part, skipping the station already playing); when only estimated stations
+  are on air and the switch is off, the empty line says how many are waiting
+  (`empty_estimated`); otherwise nothing is shown when there is nothing to list;
 - when fewer than `LOW_DENSITY` (40) stations are in the 02:00–03:00 hour, a
   line under the list header (`#list-note`) says `Quiet hour: only N stations
   match 2:00 AM right now. Fewer stations are at 2 AM at this hour or pass your
@@ -412,11 +425,15 @@ HTML/CSS/JS, no build step, no dependencies:
   zone came from (`estimated from coordinates` / `country default — the exact
   region is unknown`);
 - plays the selected `stream_url` in a single `<audio>` element, with
-  "Connecting… / On air. / That stream could not be played" states, a
-  "Another station" button and a re-render every 30 s so the list follows the
-  clock; rows are colour-coded by state — a favorite not playing is gold, a
-  station marked failing is soft red, and the station playing right now is
-  green;
+  "Connecting… / On air. / That stream could not be played" states, **Next
+  station**, **Random station** and **Failing** buttons and a re-render every
+  30 s so the list follows the clock; the current station is "Connecting" (and
+  only a neutral accent on the row) until the `playing` event fires, and only
+  then becomes "Playing" and green; after the 10 s retry window without audio it
+  becomes "Failed" and is marked failing, so the row turns red with its failing
+  box; rows are colour-coded by state — a favorite not playing is gold, the
+  connecting row is a soft accent, a station marked failing is soft red, and the
+  station playing right now is green;
 - shows a countdown (`updates in N min`) and, in the last five minutes, the
   banner `Radio list is updating in 5 minutes`; at 03:00 local of the playing
   station the session rolls over (audio stops, player closes, fresh list) — see

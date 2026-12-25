@@ -67,9 +67,23 @@
         </div>
         <audio id="audio" controls preload="none"></audio>
         <p class="status" id="status"></p>
-        <button class="next" id="next" type="button" data-i18n="another_station">
-          Another station
-        </button>
+        <div class="player-actions">
+          <button class="player-button" id="next" type="button" data-i18n="next_station">
+            Next station
+          </button>
+          <button class="player-button" id="random" type="button" data-i18n="random_station">
+            Random station
+          </button>
+          <button
+            class="player-button"
+            id="player-failing"
+            type="button"
+            data-i18n="btn_failing"
+            aria-pressed="false"
+          >
+            Failing
+          </button>
+        </div>
       </section>
 
       <section class="list">
@@ -86,7 +100,14 @@
           </div>
         </div>
         <p class="meta list-note" id="list-note" hidden></p>
-        <p class="notice" id="notice" role="status" hidden></p>
+        <div class="notice" id="notice" role="status" hidden>
+          <span class="notice-text" id="notice-text"></span>
+          <span class="notice-countdown" id="notice-countdown" aria-hidden="true" hidden></span>
+          <span class="notice-actions" id="notice-actions" hidden>
+            <button class="notice-action" id="notice-add" type="button"></button>
+            <button class="notice-close" id="notice-close" type="button">×</button>
+          </span>
+        </div>
         <ul class="stations" id="stations"></ul>
         <nav class="pager" id="pager" data-i18n-aria-label="pager_label" aria-label="List pages" hidden>
           <button class="pager-button" id="page-prev" type="button" data-i18n="page_prev">

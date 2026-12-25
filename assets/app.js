@@ -57,8 +57,14 @@ const FAILING_FRESH_MS = 48 * 60 * 60 * 1000;
 const WARN_MINUTES = 5;
 // Under this many stations on air the list explains the thin hour.
 const LOW_DENSITY = 40;
-// How long the "starting a fresh list" notice stays on screen.
-const NOTICE_MS = 10_000;
+// Once another station starts playing, the rollover notice counts down for this
+// long and then closes on its own.
+const ROLLOVER_CLOSE_MS = 10_000;
+// A stream that has not produced audio in this window is marked as failing.
+// Within the window it is asked again every PLAY_RETRY_MS, because some
+// stations return an error first and come on air seconds later.
+const PLAY_TIMEOUT_MS = 10_000;
+const PLAY_RETRY_MS = 2_500;
 
 const el = {
   player: document.getElementById('player'),
@@ -70,6 +76,8 @@ const el = {
   audio: document.getElementById('audio'),
   status: document.getElementById('status'),
   next: document.getElementById('next'),
+  random: document.getElementById('random'),
+  playerFailing: document.getElementById('player-failing'),
   list: document.getElementById('stations'),
   count: document.getElementById('count'),
   hiddenToggle: document.getElementById('hidden-toggle'),
@@ -79,6 +87,11 @@ const el = {
   boundary: document.getElementById('boundary'),
   listNote: document.getElementById('list-note'),
   notice: document.getElementById('notice'),
+  noticeText: document.getElementById('notice-text'),
+  noticeCountdown: document.getElementById('notice-countdown'),
+  noticeActions: document.getElementById('notice-actions'),
+  noticeAdd: document.getElementById('notice-add'),
+  noticeClose: document.getElementById('notice-close'),
   empty: document.getElementById('empty'),
   catalogLine: document.getElementById('catalog-line'),
   storageCounts: document.getElementById('storage-counts'),
@@ -109,6 +122,12 @@ let visibleEstimated = 0; // low-confidence stations currently listed
 let afterConfidence = 0; // on-air stations left before the hidden filter
 let currentId = null;
 let current = null; // { station, minutes }
+// Playback of the current station: 'connecting' until the <audio> element
+// really produces sound, 'playing' once it does, 'failed' when the 10 s retry
+// window ran out without audio.
+let playback = 'idle';
+let connectTimer = null; // 10 s deadline of the current connection window
+let retryTimer = null; // re-asks the stream after an error
 let refreshTimer = null;
 let boundaryTimer = null;
 let hidden = loadHidden(); // station ids hidden in this browser only
@@ -117,8 +136,12 @@ let favorites = loadFavorites(); // station id -> epoch ms of when it was saved
 let showHidden = false;
 let favoritesOnly = false;
 let showLowConfidence = storedLowConfidence(); // estimated time zones are opt-in
-let noticeText = '';
-let noticeUntil = 0;
+// The rollover notice: { id, name, closingAt } while it is on screen, null once
+// closed. closingAt is 0 while it persists, and an epoch ms once a new station
+// started the closing countdown.
+let rolloverNotice = null;
+let rolloverTimer = null; // 1 s countdown while the rollover notice is closing
+let boundaryMinutes = null; // minutes until the next list change, for the banner
 
 // One formatter per timezone; there are only a couple of hundred of them.
 const formatters = new Map();
@@ -418,23 +441,54 @@ function nextEventAt(now, cache) {
 }
 
 // rollover ends the listening session exactly when the station's local clock
-// reaches 03:00: audio stops, the player closes and the list starts fresh.
-// Saved data (favorites, hidden, failing marks) is left alone.
+// reaches 03:00: audio stops, the player closes, the list starts fresh and the
+// "was playing" notice offers to keep the station as a favorite. Saved data
+// (favorites, hidden, failing marks) is left alone.
 function rollover() {
-  const name = current ? current.station.name : '';
+  const station = current ? current.station : null;
   if (current) {
     el.audio.pause();
     el.audio.removeAttribute('src');
     el.audio.load();
   }
+  clearPlayTimers();
+  playback = 'idle';
   currentId = null;
   current = null;
   showHidden = false;
   setStatus('');
-  if (name) {
-    noticeText = t('rollover_notice', { name });
-    noticeUntil = Date.now() + NOTICE_MS;
-  }
+  if (station) showRolloverNotice(station);
+}
+
+// showRolloverNotice shows the "was playing" notice. It persists until the
+// listener closes it or a new station starts the closing countdown, so a
+// station that was liked can still be saved as a favorite after its rollover.
+function showRolloverNotice(station) {
+  clearInterval(rolloverTimer);
+  rolloverTimer = null;
+  rolloverNotice = { id: station.id, name: station.name, closingAt: 0 };
+  renderNotice();
+}
+
+// startRolloverClose turns the persistent notice into a 10 s countdown once
+// another station starts playing; at zero it closes by itself.
+function startRolloverClose() {
+  if (!rolloverNotice || rolloverNotice.closingAt) return;
+  rolloverNotice.closingAt = Date.now() + ROLLOVER_CLOSE_MS;
+  clearInterval(rolloverTimer);
+  rolloverTimer = setInterval(() => {
+    if (!rolloverNotice) return;
+    if (rolloverNotice.closingAt - Date.now() <= 0) closeRolloverNotice();
+    else renderNotice();
+  }, 1000);
+  renderNotice();
+}
+
+function closeRolloverNotice() {
+  clearInterval(rolloverTimer);
+  rolloverTimer = null;
+  rolloverNotice = null;
+  renderNotice();
 }
 
 function computeOnAir(now, cache) {
@@ -516,6 +570,12 @@ function renderPlayer() {
     el.nowFlag.textContent = flag.text;
     el.nowFlag.classList.toggle('is-aged', flag.aged);
   }
+
+  // The player's Failing button mirrors the mark: pressed means marked, and a
+  // second click clears a mark made before the stream started failing.
+  const marked = failing.has(current.station.id);
+  el.playerFailing.setAttribute('aria-pressed', marked ? 'true' : 'false');
+  el.playerFailing.title = marked ? t('title_dismiss') : t('title_failing_mark');
 }
 
 // formatDuration renders a number of minutes as "5 h 12 min" / "12 min" in the
@@ -536,6 +596,17 @@ function renderPager() {
   el.pageStatus.textContent = t('page_of', { page, pages });
   el.pagePrev.disabled = page <= 1;
   el.pageNext.disabled = page >= pages;
+}
+
+// playButtonLabel is the row's Play button text: "Connecting" until the audio
+// really starts, "Playing" only while sound is coming out, and "Failed" once
+// the 10 s retry window ran out.
+function playButtonLabel(isCurrent) {
+  if (!isCurrent) return t('btn_play');
+  if (playback === 'playing') return t('btn_playing');
+  if (playback === 'connecting') return t('btn_connecting');
+  if (playback === 'failed') return t('btn_failed');
+  return t('btn_play');
 }
 
 function renderStations() {
@@ -582,6 +653,7 @@ function renderStations() {
     const isCurrent = entry.station.id === currentId;
     const isFavorite = favorites.has(entry.station.id);
     if (isCurrent) item.classList.add('is-current');
+    if (isCurrent && playback === 'playing') item.classList.add('is-playing');
     if (isFavorite) item.classList.add('is-favorite');
 
     const time = document.createElement('span');
@@ -650,7 +722,7 @@ function renderStations() {
       const playButton = document.createElement('button');
       playButton.type = 'button';
       playButton.className = 'station-play';
-      playButton.textContent = isCurrent ? t('btn_playing') : t('btn_play');
+      playButton.textContent = playButtonLabel(isCurrent);
       playButton.addEventListener('click', () => play(entry.station));
       actions.append(playButton);
 
@@ -704,10 +776,80 @@ function showListMessage(text) {
   el.listNote.hidden = !text;
 }
 
+function clearPlayTimers() {
+  clearTimeout(connectTimer);
+  clearTimeout(retryTimer);
+  connectTimer = null;
+  retryTimer = null;
+}
+
+// beginConnecting gives the current station a fresh 10 s window to produce
+// audio. Reaching the end of it without sound marks the station as failing.
+function beginConnecting() {
+  playback = 'connecting';
+  clearTimeout(connectTimer);
+  connectTimer = setTimeout(failPlayback, PLAY_TIMEOUT_MS);
+}
+
+function failPlayback() {
+  connectTimer = null;
+  if (!current || playback !== 'connecting') return;
+  playback = 'failed';
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  setStatus(t('status_failed'), 'error');
+  // The list row carries the visible clue: markFailing repaints it red.
+  markFailing(current.station.id);
+}
+
+// scheduleRetry asks the stream again shortly after an error: some stations
+// return an error first and come on air a few seconds later.
+function scheduleRetry() {
+  if (!current || playback !== 'connecting') return;
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(retryPlay, PLAY_RETRY_MS);
+}
+
+function retryPlay() {
+  retryTimer = null;
+  if (!current || playback !== 'connecting') return;
+  setStatus(t('status_retrying'));
+  el.audio.src = current.station.stream_url;
+  el.audio.load();
+  const attempt = el.audio.play();
+  if (attempt && typeof attempt.then === 'function') {
+    attempt.catch((err) => {
+      if (err && err.name === 'AbortError') return; // superseded by a newer play()
+      handlePlayFailure(t('status_error'), true);
+    });
+  }
+}
+
+// handlePlayFailure reacts to an error or stall from the <audio> element: a
+// stream that was playing goes back to "Connecting" for another 10 s window,
+// and an error asks for a retry instead of marking the station failing at once.
+function handlePlayFailure(message, retry) {
+  if (!current) return;
+  if (playback === 'playing') {
+    beginConnecting();
+    tick(); // the row leaves green until audio is back
+    if (!current) return; // the rollover closed the session meanwhile
+  }
+  if (playback === 'failed') return;
+  setStatus(message, 'error');
+  // A failed retry of a marked station counts as a fresh failure: back to red,
+  // timestamp updated.
+  if (failing.has(current.station.id)) markFailing(current.station.id);
+  if (retry) scheduleRetry();
+}
+
 function play(station) {
   if (!station) return;
+  startRolloverClose(); // a new station starts closing the rollover notice
+  clearPlayTimers();
   currentId = station.id;
   current = { station, minutes: localMinutes(station, new Date()) ?? 0 };
+  beginConnecting();
   el.audio.src = station.stream_url;
   setStatus(t('status_connecting'));
   tick(); // player, list and the rollover countdown all follow the new station
@@ -715,7 +857,7 @@ function play(station) {
   if (attempt && typeof attempt.then === 'function') {
     attempt.catch((err) => {
       if (err && err.name === 'AbortError') return; // superseded by a newer play()
-      setStatus(t('status_error'), 'error');
+      handlePlayFailure(t('status_error'), true);
     });
   }
 }
@@ -726,6 +868,17 @@ function playNext() {
   const index = live.findIndex((entry) => entry.station.id === currentId);
   const nextEntry = live[(index + 1) % live.length];
   play(nextEntry.station);
+}
+
+// playRandom picks a station at random from the live entries of the current
+// view — popularity plays no part — skipping the one already playing when
+// there is a choice.
+function playRandom() {
+  const live = visible.filter((entry) => entry.live !== false);
+  if (!live.length) return;
+  const pool = live.length > 1 ? live.filter((entry) => entry.station.id !== currentId) : live;
+  const entry = pool[Math.floor(Math.random() * pool.length)];
+  play(entry.station);
 }
 
 function updateMeta() {
@@ -739,10 +892,11 @@ function updateMeta() {
   renderCatalogInfo();
 }
 
-// renderBoundary drives the countdown and the rollover banner.
+// renderBoundary drives the countdown and the banner under the list header.
 function renderBoundary(now, cache) {
   const at = nextEventAt(now, cache);
   const minutes = at === null ? null : Math.max(0, Math.ceil((at - now.getTime()) / 60_000));
+  boundaryMinutes = minutes;
 
   el.boundary.hidden = minutes === null;
   if (minutes !== null) {
@@ -751,14 +905,48 @@ function renderBoundary(now, cache) {
     el.boundary.classList.toggle('is-soon', minutes <= WARN_MINUTES);
   }
 
-  if (now.getTime() < noticeUntil) {
-    el.notice.textContent = noticeText;
+  renderNotice();
+}
+
+// renderNotice shows the rollover notice first (persistent, with its "add to
+// favorites" and close buttons, plus the closing countdown once a new station
+// is playing); otherwise it falls back to the plain "updating in N minutes"
+// banner while the next list change is near.
+function renderNotice() {
+  if (rolloverNotice) {
+    const closing = rolloverNotice.closingAt > 0;
+    let left = 0;
+    if (closing) {
+      left = Math.max(0, Math.ceil((rolloverNotice.closingAt - Date.now()) / 1000));
+      if (left <= 0) {
+        closeRolloverNotice();
+        return;
+      }
+    }
+    el.noticeText.textContent = t('rollover_notice', { name: rolloverNotice.name });
+    el.noticeCountdown.textContent = closing ? t('rollover_closing', { n: left }) : '';
+    el.noticeCountdown.hidden = !closing;
+
+    const added = favorites.has(rolloverNotice.id);
+    el.noticeAdd.textContent = added
+      ? t('rollover_added')
+      : t('rollover_add_favorite', { name: rolloverNotice.name });
+    el.noticeAdd.disabled = added;
+    const closeLabel = t('title_close_notice');
+    el.noticeClose.title = closeLabel;
+    el.noticeClose.setAttribute('aria-label', closeLabel);
+    el.noticeActions.hidden = false;
     el.notice.hidden = false;
     return;
   }
-  if (minutes !== null && minutes <= WARN_MINUTES) {
-    el.notice.textContent =
-      minutes <= 0 ? t('notify_updating_now') : t('notify_updating_in', { n: minutes });
+
+  el.noticeActions.hidden = true;
+  el.noticeCountdown.hidden = true;
+  if (boundaryMinutes !== null && boundaryMinutes <= WARN_MINUTES) {
+    el.noticeText.textContent =
+      boundaryMinutes <= 0
+        ? t('notify_updating_now')
+        : t('notify_updating_in', { n: boundaryMinutes });
     el.notice.hidden = false;
     return;
   }
@@ -1197,6 +1385,26 @@ function applyLanguage() {
 }
 
 el.next.addEventListener('click', playNext);
+el.random.addEventListener('click', playRandom);
+
+el.playerFailing.addEventListener('click', () => {
+  if (!current) return;
+  if (failing.has(current.station.id)) clearFailing(current.station.id);
+  else markFailing(current.station.id);
+});
+
+// The rollover notice offers to keep the station that reached 3:00 as a
+// favorite; its × button closes the notice at any time.
+el.noticeAdd.addEventListener('click', () => {
+  if (!rolloverNotice) return;
+  if (!favorites.has(rolloverNotice.id)) {
+    favorites.set(rolloverNotice.id, Date.now());
+    saveFavorites();
+  }
+  tick();
+});
+
+el.noticeClose.addEventListener('click', closeRolloverNotice);
 
 el.hiddenToggle.addEventListener('click', () => {
   showHidden = !showHidden;
@@ -1281,21 +1489,19 @@ el.clearStorage.addEventListener('click', async () => {
 });
 
 el.audio.addEventListener('playing', () => {
+  if (!current) return;
+  playback = 'playing';
+  clearPlayTimers();
   setStatus(t('status_on_air'), 'ok');
   // A stream that starts playing clears a local failing mark: the retry worked.
-  if (current && failing.has(current.station.id)) {
-    clearFailing(current.station.id);
-  }
+  if (failing.has(current.station.id)) clearFailing(current.station.id);
+  else tick(); // the row turns green now that sound is really coming out
 });
-el.audio.addEventListener('waiting', () => setStatus(t('status_buffering')));
-el.audio.addEventListener('stalled', () => setStatus(t('status_stalled'), 'error'));
-el.audio.addEventListener('error', () => {
-  setStatus(t('status_error'), 'error');
-  // A failed retry counts as a fresh failure: back to red, timestamp updated.
-  if (current && failing.has(current.station.id)) {
-    markFailing(current.station.id);
-  }
+el.audio.addEventListener('waiting', () => {
+  if (current) setStatus(t('status_buffering'));
 });
+el.audio.addEventListener('stalled', () => handlePlayFailure(t('status_stalled'), false));
+el.audio.addEventListener('error', () => handlePlayFailure(t('status_error'), true));
 
 setInterval(() => {
   if (catalog) tick();
