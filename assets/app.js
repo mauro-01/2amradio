@@ -182,6 +182,31 @@ function formatClock(minutes) {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
+// A clock that comes from coordinates (geo_estimate) or from the majority-zone
+// default of a multi-zone country (country_default) is an estimate, not a fact:
+// the row prefixes the time with "≈" and the tooltip says where the zone came
+// from. A bare country name in a multi-zone country never reaches the page
+// because the indexer leaves those stations without a timezone.
+function clockEstimated(station) {
+  if (!station) return false;
+  return station.timezone_source === 'geo_estimate' || station.timezone_source === 'country_default';
+}
+
+function clockText(station, minutes) {
+  return `${clockEstimated(station) ? '≈' : ''}${formatClock(minutes)}`;
+}
+
+function clockTitle(station) {
+  if (!station || !station.timezone) return '';
+  if (station.timezone_source === 'geo_estimate') {
+    return `${station.timezone} — ${t('tz_geo_estimate')}`;
+  }
+  if (station.timezone_source === 'country_default') {
+    return `${station.timezone} — ${t('tz_country_default')}`;
+  }
+  return station.timezone;
+}
+
 function inWindow(minutes) {
   return minutes >= WINDOW_START_MINUTES && minutes < WINDOW_END_MINUTES;
 }
@@ -461,7 +486,8 @@ function renderPlayer() {
     return;
   }
   el.player.hidden = false;
-  el.nowTime.textContent = formatClock(current.minutes);
+  el.nowTime.textContent = clockText(current.station, current.minutes);
+  el.nowTime.title = clockTitle(current.station);
   el.nowName.textContent = current.station.name;
   el.nowMeta.textContent = stationMeta(current.station);
 
@@ -531,8 +557,8 @@ function renderStations() {
 
     const time = document.createElement('span');
     time.className = 'station-time';
-    time.textContent = formatClock(entry.minutes);
-    if (entry.station.timezone) time.title = entry.station.timezone;
+    time.textContent = clockText(entry.station, entry.minutes);
+    if (entry.station.timezone) time.title = clockTitle(entry.station);
 
     const body = document.createElement('div');
     body.className = 'station-body';
@@ -632,26 +658,6 @@ function renderStations() {
   renderListNote();
 }
 
-// One list formatter per language, so place names read "A and B" / "A, B and
-// C" the way the active language expects.
-const listFormatters = new Map();
-
-function listFormat(items) {
-  if (typeof Intl.ListFormat === 'function') {
-    try {
-      let formatter = listFormatters.get(language());
-      if (!formatter) {
-        formatter = new Intl.ListFormat(language(), { style: 'long', type: 'conjunction' });
-        listFormatters.set(language(), formatter);
-      }
-      return formatter.format(items);
-    } catch (err) {
-      // A browser without ListFormat falls back to plain commas below.
-    }
-  }
-  return items.join(', ');
-}
-
 // fullInWindow counts the stations the full catalog would have on air at now:
 // the manifest carries how many stations share each UTC offset, so summing the
 // offsets that are inside their 02:00–03:00 hour right now is exact.
@@ -666,16 +672,17 @@ function fullInWindow(info, now) {
   return total;
 }
 
-// renderListNote explains a thin hour: which places are at 2 AM right now and,
-// in limited mode, how many more stations the full catalog has at this hour.
+// renderListNote explains a thin hour: how many stations match the local
+// 2:00–3:00 hour right now, why the list is short, and — in limited mode — how
+// many more the full catalog has at this hour. It deliberately does not name
+// places: the on-air stations are only a slice of the catalog, so any list of
+// countries would describe the sample rather than the world.
 function renderListNote() {
-  if (!catalog || favoritesOnly || onAir.length === 0 || onAir.length >= LOW_DENSITY) {
+  if (!catalog || favoritesOnly || visible.length === 0 || visible.length >= LOW_DENSITY) {
     el.listNote.hidden = true;
     return;
   }
-  const places = [...new Set(onAir.map((entry) => entry.station.country).filter(Boolean))].slice(0, 3);
-  const where = places.length ? listFormat(places) : t('low_hour_places_none');
-  let text = t('low_hour', { n: onAir.length, places: where });
+  let text = t('low_hour', { n: visible.length });
   const fullHere = fullInWindow(limited && limited.full, new Date());
   if (catalog.variant !== 'full' && fullHere >= onAir.length + LOW_DENSITY_GAP) {
     text += ` ${t('low_hour_more', { n: fullHere - onAir.length })}`;

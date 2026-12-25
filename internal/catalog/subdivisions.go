@@ -15,8 +15,9 @@ type subdivision struct {
 // stations are almost always located in or near cities.
 //
 // Where a subdivision straddles two zones, the zone covering its larger
-// population is used; stations in the exceptions are still reachable through
-// extraGeoPoints below or through data/location_overrides.json.
+// population is used. A station whose coordinates fall inside a documented
+// exception pocket (extraGeoPoints below) still gets the pocket's zone:
+// Resolve checks those points before trusting the subdivision's dominant zone.
 var subdivisions = map[string]subdivision{
 	// United States: states, federal district and territories.
 	"US-AL": {"America/Chicago", "Alabama", 33.52, -86.80},
@@ -170,4 +171,61 @@ var subdivisions = map[string]subdivision{
 	"PT-20":  {"Atlantic/Azores", "Azores", 37.74, -25.67},
 	"PT-30":  {"Atlantic/Madeira", "Madeira", 32.65, -16.91},
 	"NZ-CIT": {"Pacific/Chatham", "Chatham Islands", -43.95, -176.55},
+	"EC-W":   {"Pacific/Galapagos", "Galápagos", -0.90, -89.61},
+	"UA-43":  {"Europe/Simferopol", "Crimea", 44.95, 34.10},
+	"UA-40":  {"Europe/Simferopol", "Sevastopol", 44.62, 33.53},
+	"PG-NSB": {"Pacific/Bougainville", "Bougainville", -6.23, 155.57},
+
+	// Mongolia: the western aimags keep Asia/Hovd (+7) while the rest of the
+	// country uses Asia/Ulaanbaatar (+8).
+	"MN-043": {"Asia/Hovd", "Hovd", 48.00, 91.64},
+	"MN-071": {"Asia/Hovd", "Bayan-Ölgiy", 48.97, 89.96},
+	"MN-046": {"Asia/Hovd", "Uvs", 49.98, 92.07},
+	"MN-057": {"Asia/Hovd", "Dzavhan", 47.74, 96.84},
+	"MN-065": {"Asia/Hovd", "Govi-Altay", 46.37, 96.26},
+
+	// Russia: federal subjects, keyed by ISO 3166-2:RU. Radio Browser sends
+	// transliterated state names ("Moskva", "Sverdlovskaja oblast'") without
+	// the subdivision code, so the aliases in stateAliases map those spellings;
+	// the reference cities double as geo points for stations without a state.
+	"RU-MOW": {"Europe/Moscow", "Moskva", 55.75, 37.62},
+	"RU-SPE": {"Europe/Moscow", "Sankt-Peterburg", 59.94, 30.31},
+	"RU-MOS": {"Europe/Moscow", "Moskovskaja oblast'", 55.83, 37.33},
+	"RU-LEN": {"Europe/Moscow", "Leningradskaja oblast'", 59.57, 30.13},
+	"RU-SVE": {"Asia/Yekaterinburg", "Sverdlovskaja oblast'", 56.84, 60.61},
+	"RU-CHE": {"Asia/Yekaterinburg", "Chelyabinskaya oblast'", 55.16, 61.40},
+	"RU-KDA": {"Europe/Moscow", "Krasnodarskij kraj", 45.04, 38.98},
+	"RU-DA":  {"Europe/Moscow", "Dagestan, Respublika", 42.98, 47.50},
+	"RU-ALT": {"Asia/Barnaul", "Altajskij kraj", 53.35, 83.78},
+	"RU-KYA": {"Asia/Krasnoyarsk", "Krasnojarskij kraj", 56.01, 92.87},
+	"RU-PER": {"Asia/Yekaterinburg", "Permskij kraj", 58.01, 56.25},
+	"RU-BA":  {"Asia/Yekaterinburg", "Bashkortostan, Respublika", 54.74, 55.97},
+	"RU-TA":  {"Europe/Moscow", "Tatarstan, Respublika", 55.79, 49.12},
+	"RU-KAM": {"Asia/Kamchatka", "Kamchatskiy kray", 53.02, 158.65},
+	"RU-NVS": {"Asia/Novosibirsk", "Novosibirskaja oblast'", 55.01, 82.93},
+	"RU-VOR": {"Europe/Moscow", "Voronezhskaya oblast'", 51.66, 39.20},
+	"RU-SAM": {"Europe/Samara", "Samarskaja oblast'", 53.20, 50.15},
+	"RU-ARK": {"Europe/Moscow", "Arhangel'skaja oblast'", 64.54, 40.54},
+	"RU-BRY": {"Europe/Moscow", "Brjanskaja oblast'", 53.24, 34.36},
+	"RU-ROS": {"Europe/Moscow", "Rostovskaja oblast'", 47.24, 39.71},
+	"RU-MAG": {"Asia/Magadan", "Magadanskaja oblast'", 59.56, 150.80},
+	"RU-OMS": {"Asia/Omsk", "Omskaja oblast'", 54.99, 73.37},
+	"RU-PNZ": {"Europe/Moscow", "Penzenskaja oblast'", 53.20, 45.00},
+	"RU-NIZ": {"Europe/Moscow", "Nizhegorodskaya oblast'", 56.33, 44.00},
+	"RU-ULY": {"Europe/Ulyanovsk", "Ul'janovskaja oblast'", 54.32, 48.40},
+	"RU-RYA": {"Europe/Moscow", "Rjazanskaja oblast'", 54.63, 39.74},
+	"RU-KIR": {"Europe/Kirov", "Kirovskaja oblast'", 58.60, 49.67},
+	"RU-TYU": {"Asia/Yekaterinburg", "Tjumenskaja oblast'", 57.15, 65.53},
+	"RU-KEM": {"Asia/Novokuznetsk", "Kemerovskaja oblast'", 55.35, 86.09},
+	"RU-CHU": {"Asia/Anadyr", "Chukotskiy avtonomnyy okrug", 64.73, 177.51},
+	"RU-CU":  {"Europe/Moscow", "Chuvashskaya Respublika", 56.13, 47.25},
+	"RU-KGD": {"Europe/Kaliningrad", "Kaliningradskaja oblast'", 54.71, 20.51},
+	"RU-PRI": {"Asia/Vladivostok", "Primorskij kraj", 43.12, 131.89},
+	"RU-STA": {"Europe/Moscow", "Stavropol'skij kraj", 45.04, 41.97},
+	"RU-KR":  {"Europe/Moscow", "Karelija, Respublika", 61.79, 34.35},
+	"RU-PSK": {"Europe/Moscow", "Pskovskaja oblast'", 57.82, 28.33},
+	"RU-YAN": {"Asia/Yekaterinburg", "Jamalo-Neneckij avtonomnyj okrug", 66.53, 66.61},
+	"RU-TUL": {"Europe/Moscow", "Tul'skaja oblast'", 54.19, 37.62},
+	"RU-BU":  {"Asia/Irkutsk", "Burjatija, Respublika", 51.83, 107.61},
+	"RU-SA":  {"Asia/Yakutsk", "Saha, Respublika", 62.03, 129.73},
 }

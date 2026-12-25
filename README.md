@@ -58,8 +58,8 @@ catalogs are listed with their size, counts and build date —
 
 ```
 Each catalog is renewed once a day with stations that passed the health check; the list shows the ones whose location is known. Your choice is remembered in this browser.
-Limited catalog (~310 KB): 2,000 of 46,904 stations, built 12/25/2026, 3:36:38 AM.
-Full catalog (~6 MB): 46,904 stations, built 12/25/2026, 3:36:38 AM.
+Limited catalog (~310 KB): 2,000 of 46,784 stations, built 12/25/2026, 5:01:05 PM.
+Full catalog (~6 MB): 46,784 stations, built 12/25/2026, 5:01:05 PM.
 [ Using limited catalog ]   [ Load full catalog ]
 ```
 
@@ -75,9 +75,14 @@ instantly.
 - The default 2,000 are picked so the list is never empty: every UTC hour gets
   its most-clicked stations first (a thin hour keeps all of them), then the rest
   by clicks, and stations without a usable timezone stay in the full catalog
-  only. When fewer than 40 stations are on air, the page says where it is 2 AM
-  right now and, if the full catalog has more at that hour, how many more.
-- 46,904 is the full catalog: of the 51,503 stations Radio Browser reports as
+  only. When fewer than 40 stations are on air, the page explains the quiet
+  slice — how many stations match 2:00 AM right now and that the catalog or the
+  current filters explain the rest — and, if the full catalog has more at that
+  hour, how many more. Estimated clocks (coordinates, or a multi-zone country's
+  default zone) carry a `≈` and a tooltip saying where the zone came from; a
+  station that only names a multi-zone country (Russia, Australia, …) is never
+  guessed and simply stays off the list.
+- 46,784 is the full catalog: of the 51,379 stations Radio Browser reports as
   healthy and HTTPS, the local filter drops the HLS, playlist, unsupported-codec
   and duplicate ones.
 - The full catalog holds ~46,900 stations: ~25 MB uncompressed, ~5.4 MB gzipped.

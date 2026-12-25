@@ -110,14 +110,17 @@ func TestSearchQueries(t *testing.T) {
 func TestEnrichStationsUsesStateHintFirst(t *testing.T) {
 	ov := catalog.NewOverrides()
 	station := unknownStation("uuid-1", "Anon.FM", 10)
-	station.State = "Moskva"
-	station.Country = "The Russian Federation"
+	// Russian states now resolve offline; Kazakhstan has no state table, so a
+	// state hint still reaches the geocoder first.
+	station.Country = "Kazakhstan"
+	station.CountryCode = "KZ"
+	station.State = "Karaganda"
 
 	searcher := &fakeSearcher{places: map[string]geocode.Place{
-		"Moskva, The Russian Federation": {
-			DisplayName: "Moscow, Central Federal District, Russia",
-			Latitude:    55.755826,
-			Longitude:   37.6173,
+		"Karaganda, Kazakhstan": {
+			DisplayName: "Karaganda, Kazakhstan",
+			Latitude:    49.8047,
+			Longitude:   73.1094,
 		},
 	}}
 
@@ -128,12 +131,12 @@ func TestEnrichStationsUsesStateHintFirst(t *testing.T) {
 	if len(searcher.calls) != 1 {
 		t.Fatalf("calls = %v, want the run to stop after the first successful query", searcher.calls)
 	}
-	if searcher.calls[0] != "Moskva, The Russian Federation" {
+	if searcher.calls[0] != "Karaganda, Kazakhstan" {
 		t.Errorf("first query = %q, want the state hint", searcher.calls[0])
 	}
 	entry, ok := ov.Lookup("uuid-1")
-	if !ok || entry.Timezone != "Europe/Moscow" {
-		t.Errorf("override = %+v (found %v), want Europe/Moscow", entry, ok)
+	if !ok || entry.Timezone != "Asia/Almaty" {
+		t.Errorf("override = %+v (found %v), want Asia/Almaty", entry, ok)
 	}
 }
 

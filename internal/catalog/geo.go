@@ -19,6 +19,12 @@ const (
 	// maxUnscopedKm is the radius accepted when we do not know the station's
 	// country: tight enough to stay inside one region, not one continent.
 	maxUnscopedKm = 250.0
+	// exceptionKm is how close a station must be to a documented split-state
+	// pocket (an extraGeoPoint of its own subdivision) before the pocket's zone
+	// overrides the subdivision's dominant zone. The points are city-sized
+	// pockets — a panhandle, a border town — so the radius reaches the towns of
+	// the pocket without sweeping in the state's majority zone.
+	exceptionKm = 100.0
 )
 
 // geoPoint is a reference location that maps to an IANA zone.
@@ -119,6 +125,33 @@ func nearestGeoPoint(points []geoPoint, lat, lon, maxKm, maxCoarse float64) (Geo
 			best = GeoMatch{Zone: p.Zone, Code: p.Code, Km: d}
 			found = true
 		}
+	}
+	return best, found
+}
+
+// exceptionZone returns the zone of a documented split-state pocket — an
+// extraGeoPoint belonging to the same subdivision — when the station sits
+// within exceptionKm of it and the pocket's zone differs from the
+// subdivision's dominant zone. It is what lets a Pensacola station carrying
+// US-FL keep Central time and a Juárez station carrying MX-CHH keep the border
+// clock. Without usable coordinates, or outside every pocket, the
+// subdivision's dominant zone stands.
+func exceptionZone(code, zone string, lat, lon float64) (GeoMatch, bool) {
+	if code == "" {
+		return GeoMatch{}, false
+	}
+	best := GeoMatch{Km: math.Inf(1)}
+	found := false
+	for _, p := range extraGeoPoints {
+		if p.Code != code || p.Zone == zone {
+			continue
+		}
+		d := haversineKm(lat, lon, p.Lat, p.Lon)
+		if d > exceptionKm || d >= best.Km {
+			continue
+		}
+		best = GeoMatch{Zone: p.Zone, Code: p.Code, Km: d}
+		found = true
 	}
 	return best, found
 }

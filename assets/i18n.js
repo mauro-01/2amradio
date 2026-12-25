@@ -67,14 +67,15 @@ export const MESSAGES = {
     "catalog_old": " (catalog is {n} h old)",
     "catalog_intro": "Each catalog is renewed once a day with stations that passed the health check; the list shows the ones whose location is known. Your choice is remembered in this browser.",
     "low_hour": {
-      "one": "It is 2 AM right now only in {places} — {n} station on air.",
-      "other": "It is 2 AM right now only in {places} — {n} stations on air."
+      "one": "Quiet hour in this slice: only {n} station matches 2:00 AM right now. Fewer stations are listed in this time zone or pass your current catalog filters.",
+      "other": "Quiet hour in this slice: only {n} stations match 2:00 AM right now. Fewer stations are listed in this time zone or pass your current catalog filters."
     },
     "low_hour_more": {
       "one": "The full catalog has {n} more at this hour.",
       "other": "The full catalog has {n} more at this hour."
     },
-    "low_hour_places_none": "a few places",
+    "tz_geo_estimate": "estimated from coordinates",
+    "tz_country_default": "country default — the exact region is unknown",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Load limited catalog",
@@ -167,14 +168,15 @@ export const MESSAGES = {
     "catalog_old": " (el catálogo tiene {n} h)",
     "catalog_intro": "Cada catálogo se renueva una vez al día con emisoras que superaron la comprobación de estado; la lista muestra las que tienen una ubicación conocida. Tu elección se recuerda en este navegador.",
     "low_hour": {
-      "one": "Ahora mismo son solo las 2:00 de la madrugada en {places}: {n} emisora en el aire.",
-      "other": "Ahora mismo son solo las 2:00 de la madrugada en {places}: {n} emisoras en el aire."
+      "one": "Hora tranquila en esta selección: solo {n} emisora coincide con las 2:00 de la madrugada ahora mismo. Se listan menos emisoras en esta zona horaria o que pasen tus filtros actuales del catálogo.",
+      "other": "Hora tranquila en esta selección: solo {n} emisoras coinciden con las 2:00 de la madrugada ahora mismo. Se listan menos emisoras en esta zona horaria o que pasen tus filtros actuales del catálogo."
     },
     "low_hour_more": {
       "one": "El catálogo completo tiene {n} más a esta hora.",
       "other": "El catálogo completo tiene {n} más a esta hora."
     },
-    "low_hour_places_none": "unos pocos lugares",
+    "tz_geo_estimate": "estimada a partir de las coordenadas",
+    "tz_country_default": "zona predeterminada del país: no se conoce la región exacta",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Cargar catálogo limitado",
@@ -267,14 +269,15 @@ export const MESSAGES = {
     "catalog_old": " (o catálogo tem {n} h)",
     "catalog_intro": "Cada catálogo é renovado uma vez por dia com rádios que passaram na verificação de saúde; a lista mostra as que têm localização conhecida. A sua escolha fica lembrada neste navegador.",
     "low_hour": {
-      "one": "Agora são só 2:00 da madrugada em {places} — {n} rádio no ar.",
-      "other": "Agora são só 2:00 da madrugada em {places} — {n} rádios no ar."
+      "one": "Hora tranquila nesta seleção: só {n} rádio corresponde às 2:00 da madrugada agora. Há menos rádios nesta zona horária ou que passam pelos filtros atuais do catálogo.",
+      "other": "Hora tranquila nesta seleção: só {n} rádios correspondem às 2:00 da madrugada agora. Há menos rádios nesta zona horária ou que passam pelos filtros atuais do catálogo."
     },
     "low_hour_more": {
       "one": "O catálogo completo tem mais {n} a esta hora.",
       "other": "O catálogo completo tem mais {n} a esta hora."
     },
-    "low_hour_places_none": "alguns lugares",
+    "tz_geo_estimate": "estimada a partir das coordenadas",
+    "tz_country_default": "zona padrão do país — a região exata é desconhecida",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Carregar catálogo limitado",
@@ -367,14 +370,15 @@ export const MESSAGES = {
     "catalog_old": " (catalogue vieux de {n} h)",
     "catalog_intro": "Chaque catalogue est renouvelé une fois par jour avec des radios qui ont passé le contrôle de santé ; la liste affiche celles dont l'emplacement est connu. Votre choix est mémorisé dans ce navigateur.",
     "low_hour": {
-      "one": "Il n'est 2 h du matin en ce moment qu'à {places} — {n} radio à l'antenne.",
-      "other": "Il n'est 2 h du matin en ce moment qu'à {places} — {n} radios à l'antenne."
+      "one": "Heure calme dans cette sélection : seulement {n} radio correspond à 2 h du matin en ce moment. Il y a moins de radios dans ce fuseau horaire ou qui passent vos filtres actuels du catalogue.",
+      "other": "Heure calme dans cette sélection : seulement {n} radios correspondent à 2 h du matin en ce moment. Il y a moins de radios dans ce fuseau horaire ou qui passent vos filtres actuels du catalogue."
     },
     "low_hour_more": {
       "one": "Le catalogue complet en a {n} de plus à cette heure.",
       "other": "Le catalogue complet en a {n} de plus à cette heure."
     },
-    "low_hour_places_none": "quelques endroits",
+    "tz_geo_estimate": "estimée d'après les coordonnées",
+    "tz_country_default": "fuseau par défaut du pays — la région exacte est inconnue",
     "catalog_size_kb": " (~{kb} Ko)",
     "catalog_size_mb": " (~{mb} Mo)",
     "limited_load": "Charger le catalogue limité",
@@ -467,14 +471,15 @@ export const MESSAGES = {
     "catalog_old": " (Katalog ist {n} h alt)",
     "catalog_intro": "Jeder Katalog wird einmal täglich mit Sendern erneuert, die die Zustandsprüfung bestanden haben; die Liste zeigt die, deren Standort bekannt ist. Deine Auswahl wird in diesem Browser gemerkt.",
     "low_hour": {
-      "one": "Es ist gerade nur in {places} 2:00 Uhr morgens — {n} Sender auf Sendung.",
-      "other": "Es ist gerade nur in {places} 2:00 Uhr morgens — {n} Sender auf Sendung."
+      "one": "Ruhige Stunde in dieser Auswahl: Gerade passt nur {n} Sender zu 2:00 Uhr morgens. Weniger Sender sind in dieser Zeitzone gelistet oder passieren deine aktuellen Katalogfilter.",
+      "other": "Ruhige Stunde in dieser Auswahl: Gerade passen nur {n} Sender zu 2:00 Uhr morgens. Weniger Sender sind in dieser Zeitzone gelistet oder passieren deine aktuellen Katalogfilter."
     },
     "low_hour_more": {
       "one": "Der vollständige Katalog hat zu dieser Stunde {n} mehr.",
       "other": "Der vollständige Katalog hat zu dieser Stunde {n} mehr."
     },
-    "low_hour_places_none": "wenigen Orten",
+    "tz_geo_estimate": "aus Koordinaten geschätzt",
+    "tz_country_default": "Standard-Zeitzone des Landes — die genaue Region ist unbekannt",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Begrenzten Katalog laden",
@@ -567,14 +572,15 @@ export const MESSAGES = {
     "catalog_old": " (catalogo vecchio di {n} h)",
     "catalog_intro": "Ogni catalogo viene rinnovato una volta al giorno con radio che hanno superato il controllo di stato; la lista mostra quelle di cui si conosce la posizione. La tua scelta resta memorizzata in questo browser.",
     "low_hour": {
-      "one": "In questo momento sono le 2:00 di notte solo in {places} — {n} radio in onda.",
-      "other": "In questo momento sono le 2:00 di notte solo in {places} — {n} radio in onda."
+      "one": "Ora tranquilla in questa selezione: solo {n} radio corrisponde alle 2:00 di notte in questo momento. Meno radio sono elencate in questo fuso orario o superano i tuoi filtri attuali del catalogo.",
+      "other": "Ora tranquilla in questa selezione: solo {n} radio corrispondono alle 2:00 di notte in questo momento. Meno radio sono elencate in questo fuso orario o superano i tuoi filtri attuali del catalogo."
     },
     "low_hour_more": {
       "one": "Il catalogo completo ne ha {n} in più a quest'ora.",
       "other": "Il catalogo completo ne ha {n} in più a quest'ora."
     },
-    "low_hour_places_none": "pochi luoghi",
+    "tz_geo_estimate": "stimata dalle coordinate",
+    "tz_country_default": "fuso predefinito del paese — la regione esatta è sconosciuta",
     "catalog_size_kb": " (~{kb} KB)",
     "catalog_size_mb": " (~{mb} MB)",
     "limited_load": "Carica catalogo limitato",
@@ -667,14 +673,15 @@ export const MESSAGES = {
     "catalog_old": " (카탈로그가 {n}시간 지남)",
     "catalog_intro": "각 카탈로그는 상태 확인을 통과한 방송으로 하루에 한 번 갱신되며, 목록에는 위치를 알 수 있는 방송만 표시됩니다. 선택한 카탈로그는 이 브라우저에 기억됩니다.",
     "low_hour": {
-      "one": "지금 새벽 2시인 곳은 {places}뿐입니다 — 방송 {n}개.",
-      "other": "지금 새벽 2시인 곳은 {places}뿐입니다 — 방송 {n}개."
+      "one": "이 구간은 조용한 시간입니다: 지금 새벽 2시에 맞는 방송이 {n}개뿐입니다. 이 시간대에 방송이 적거나 현재 카탈로그 필터를 통과하지 못했습니다.",
+      "other": "이 구간은 조용한 시간입니다: 지금 새벽 2시에 맞는 방송이 {n}개뿐입니다. 이 시간대에 방송이 적거나 현재 카탈로그 필터를 통과하지 못했습니다."
     },
     "low_hour_more": {
       "one": "이 시간에 전체 카탈로그에는 {n}개가 더 있습니다.",
       "other": "이 시간에 전체 카탈로그에는 {n}개가 더 있습니다."
     },
-    "low_hour_places_none": "몇몇 지역",
+    "tz_geo_estimate": "좌표로 추정",
+    "tz_country_default": "국가 기본 시간대 — 정확한 지역은 알 수 없음",
     "catalog_size_kb": " (약 {kb} KB)",
     "catalog_size_mb": " (약 {mb} MB)",
     "limited_load": "제한 카탈로그 불러오기",
@@ -767,14 +774,15 @@ export const MESSAGES = {
     "catalog_old": "（カタログは {n} 時間前）",
     "catalog_intro": "各カタログはヘルスチェックに合格した局で 1 日 1 回更新され、リストには所在地が分かる局だけが表示されます。選択はこのブラウザに記憶されます。",
     "low_hour": {
-      "one": "現在午前 2 時なのは {places} だけ — {n} 局が放送中。",
-      "other": "現在午前 2 時なのは {places} だけ — {n} 局が放送中。"
+      "one": "このスライスは静かな時間帯です: 現在午前 2 時と一致するのは {n} 局だけです。この時間帯の局が少ないか、現在のカタログフィルターを通過していません。",
+      "other": "このスライスは静かな時間帯です: 現在午前 2 時と一致するのは {n} 局だけです。この時間帯の局が少ないか、現在のカタログフィルターを通過していません。"
     },
     "low_hour_more": {
       "one": "この時間、全カタログにはさらに {n} 局あります。",
       "other": "この時間、全カタログにはさらに {n} 局あります。"
     },
-    "low_hour_places_none": "いくつかの地域",
+    "tz_geo_estimate": "座標から推定",
+    "tz_country_default": "国の既定のタイムゾーン — 正確な地域は不明",
     "catalog_size_kb": "（約 {kb} KB）",
     "catalog_size_mb": "（約 {mb} MB）",
     "limited_load": "限定カタログを読み込む",
@@ -871,10 +879,10 @@ export const MESSAGES = {
     "catalog_old": " (каталогу {n} ч)",
     "catalog_intro": "Каждый каталог обновляется раз в сутки станциями, прошедшими проверку состояния; в списке показываются те, чьё расположение известно. Ваш выбор запоминается в этом браузере.",
     "low_hour": {
-      "one": "Сейчас 2 часа ночи только в {places} — {n} станция в эфире.",
-      "few": "Сейчас 2 часа ночи только в {places} — {n} станции в эфире.",
-      "many": "Сейчас 2 часа ночи только в {places} — {n} станций в эфире.",
-      "other": "Сейчас 2 часа ночи только в {places} — {n} станции в эфире."
+      "one": "Тихий час в этой выборке: сейчас 2 часа ночи только у {n} станции. В этом часовом поясе меньше станций или они не проходят текущие фильтры каталога.",
+      "few": "Тихий час в этой выборке: сейчас 2 часа ночи только у {n} станций. В этом часовом поясе меньше станций или они не проходят текущие фильтры каталога.",
+      "many": "Тихий час в этой выборке: сейчас 2 часа ночи только у {n} станций. В этом часовом поясе меньше станций или они не проходят текущие фильтры каталога.",
+      "other": "Тихий час в этой выборке: сейчас 2 часа ночи только у {n} станций. В этом часовом поясе меньше станций или они не проходят текущие фильтры каталога."
     },
     "low_hour_more": {
       "one": "В полном каталоге в этот час на {n} станцию больше.",
@@ -882,7 +890,8 @@ export const MESSAGES = {
       "many": "В полном каталоге в этот час на {n} станций больше.",
       "other": "В полном каталоге в этот час на {n} станции больше."
     },
-    "low_hour_places_none": "нескольких местах",
+    "tz_geo_estimate": "оценено по координатам",
+    "tz_country_default": "часовой пояс по умолчанию для страны — точный регион неизвестен",
     "catalog_size_kb": " (≈{kb} КБ)",
     "catalog_size_mb": " (≈{mb} МБ)",
     "limited_load": "Загрузить ограниченный каталог",

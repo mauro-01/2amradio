@@ -83,17 +83,45 @@ Order of confidence, published as `timezone_source`:
 2. `subdivision` — the API's `iso_3166_2` code (e.g. `US-NY`).
 3. `state` — English state/province name, matched after case/accent/punctuation
    folding (handles rows that only carry `state`).
-4. `geo_estimate` — station coordinates matched to the nearest reference city
+4. A documented split-state **pocket** (`extraGeoPoints`, max 100 km from the
+   station): a subdivision code or state name normally wins, but when the
+   station's coordinates fall inside a known exception — the Florida panhandle
+   (`US-FL`, Central time), El Paso (`US-TX`, Mountain), Ciudad Juárez
+   (`MX-CHH`, `America/Ojinaga`), Matamoros/Reynosa, Rapid City, Santarém, … —
+   the pocket's zone is used and the source becomes `geo_estimate`, because the
+   coordinates decided. The radius is a judgement call: it covers the towns of
+   the pocket without reaching the state's majority zone (Tallahassee and
+   Indianapolis stay on their states' zones).
+5. `geo_estimate` — station coordinates matched to the nearest reference city
    of the same country (max 700 km; sparse multi-zone countries such as RU, ID
    and KZ use coarser points with a 900 km radius).
-5. `country` — the country's dominant zone, only for countries where one zone
-   covers essentially everybody.
-6. `unknown` — nothing matched. The station is **kept** with an empty `timezone`
-   and null offsets so a later run can enrich it.
+6. `country` — the country's dominant zone for a single-zone country: an exact
+   answer, because every zone of that country keeps the same clock.
+7. `country_default` — the dominant zone of a country that really has more than
+   one clock (`splitCountries` in `timezone.go`: CD, CL, CN, EC, ES, GL, MN, NZ,
+   PF, PG, PT, UA). It is a default, not a fact; the page marks it as an
+   estimate.
+8. `unknown` — nothing matched. The station is **kept** with an empty `timezone`
+   and null offsets so a later run can enrich it; `catalog.Select` leaves it out
+   of the default catalog and the page never lists it, so an unresolvable
+   "Russia" or "Australia" station is absent rather than shown at the wrong
+   hour.
 
-Coverage: full ISO 3166-2 subdivisions for US, CA, AU, BR and MX, plus the
-notable exceptions `ES-CN`, `PT-20`, `PT-30`, `NZ-CIT`; coarse points for RU,
-ID and KZ; a country-level zone for ~180 single-zone countries.
+Coverage: full ISO 3166-2 subdivisions for US, CA, AU, BR and MX; the ~40
+Russian federal subjects Radio Browser reports by name (their reference cities
+double as geo points, and `stateAliases` maps the transliterated spellings such
+as "Moskva" or "Sverdlovskaja oblast'"); the split-region exceptions `ES-CN`,
+`PT-20`, `PT-30`, `NZ-CIT`, `EC-W`, `UA-43`, `UA-40`, `PG-NSB` and the western
+Mongolian aimags; coarse points for RU, ID and KZ; and a country-level zone for
+~200 single-zone countries and territories, including small ones such as GU,
+VC, BQ, VI, AS and XK.
+
+How confident is a clock? `country` (exact) and `subdivision` cover most
+stations; `geo_estimate` and `country_default` are estimates, and the page
+shows them with a `≈` prefix and a tooltip that says where the zone came from
+(`tz_geo_estimate` / `tz_country_default`). A bare country name in a multi-zone
+country never becomes a guess: RU, AU, US, CA, BR, MX and ID are not in
+`countryZones`.
 
 ### Learned locations
 
@@ -233,7 +261,8 @@ Notes:
   against a fake mirror that must produce both files with a consistent `full`
   block,
 - filtering/normalization rules and duplicate handling,
-- subdivision, state-name, country and coordinate based resolution,
+- subdivision, state-name, country and coordinate based resolution (including
+  split-state pockets, split-country defaults and Russian state names),
 - DST-aware offset computation and offset formatting,
 - that every IANA name in the tables loads from the timezone database,
 - catalog envelope, ordering, determinism and HTML-safe JSON,
@@ -412,14 +441,23 @@ HTML/CSS/JS, no build step, no dependencies:
   the list is every resolvable favorite instead, off-air ones included as
   described in *Local state*; **Another station** only ever picks live entries;
   nothing is shown when there is nothing to list;
-- when fewer than `LOW_DENSITY` (40) stations are on air, a line under the list
-  header (`#list-note`) says where it is 2 AM right now — the first three
-  distinct countries of the on-air stations, joined with `Intl.ListFormat` so
-  they read "A and B" / "A, B and C" in the active language (plain commas where
-  the browser has no `ListFormat`) — and, in limited mode, how many more the full
-  catalog has at this minute: `fullInWindow()` sums the manifest's per-offset
-  counts for the offsets that are inside 02:00–03:00 right now, and the clause
-  only appears when that is at least `LOW_DENSITY_GAP` (10) higher;
+- when fewer than `LOW_DENSITY` (40) stations are in the 02:00–03:00 hour, a
+  line under the list header (`#list-note`) explains the quiet slice without
+  naming places: `Quiet hour in this slice: only N stations match 2:00 AM right
+  now. Fewer stations are listed in this time zone or pass your current catalog
+  filters.` N is `visible.length`, the same number the header shows, so hidden
+  stations do not skew it. In limited mode the line adds `The full catalog has N
+  more at this hour.` when `fullInWindow()` — summing the manifest's per-offset
+  counts for the offsets that are inside 02:00–03:00 right now — is at least
+  `LOW_DENSITY_GAP` (10) higher. The place list this line used to print came
+  from the on-air stations of the loaded catalog (a click-ranked sample in
+  limited mode), so it described the slice, not the world, and whole-country
+  names were wrong for multi-zone countries; it was removed;
+- the local time on a row (and in the player) is computed from the station's
+  IANA zone on every tick; an estimated zone (`geo_estimate` from coordinates,
+  or `country_default` from a multi-zone country's dominant zone) is prefixed
+  with `≈` and the tooltip appends `estimated from coordinates` / `country
+  default — the exact region is unknown`;
 - plays the selected `stream_url` in a single `<audio>` element, with
   "Connecting… / On air. / That stream could not be played" states, a
   "Another station" button and a re-render every 30 s so the list follows the
@@ -488,19 +526,19 @@ would let a truncated full catalog through. It is off by default so local
 `/json/stats` reports the size of Radio Browser's database (70,765 when this was
 measured — the "70,000 stations" on their site). The indexer's query keeps the
 stations that passed the last health check, are not flagged broken and stream
-over HTTPS: 51,503 at the same moment. Almost all of the gap from 70,765 to
-51,503 is plain-HTTP stations: `is_https=true` alone returns about 51,500–52,500,
+over HTTPS: 51,379 at the same moment. Almost all of the gap from 70,765 to
+51,379 is plain-HTTP stations: `is_https=true` alone returns about 51,500–52,500,
 while `lastcheckok=1` alone still returns rows past offset 65,000.
-`catalog.Filter` then drops 4,599 of those (HLS 4,376, duplicate 149, codec 40,
-playlist 34), leaving the 46,904 stations of the full catalog — 3,944 of them
-(8.4 %) without a resolvable timezone, which the page skips until `-enrich` or an
+`catalog.Filter` then drops 4,595 of those (HLS 4,372, duplicate 149, codec 40,
+playlist 34), leaving the 46,784 stations of the full catalog — 3,571 of them
+(7.6 %) without a resolvable timezone, which the page skips until `-enrich` or an
 override places them. The committed default catalog holds 2,000 of those (see
 `catalog.Select`), never a station without a timezone, and covers every UTC
 hour of the day. The numbers drift a little every run as the pool changes.
 
 ### The full catalog, sizes and limits
 
-Measured on a full run (51,503 eligible, 46,904 kept): the full catalog is 25.1 MB
+Measured on a full run (51,379 eligible, 46,784 kept): the full catalog is 24.9 MB
 compact and 5.4 MB gzipped, about 530 B per station. The committed default
 catalog — 2,000 stations — is 1.4 MB indented and about 310 KB gzipped (its own
 `gzip_bytes`). GitHub Pages caps a published site at 1 GB and has a 100 GB/month
